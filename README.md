@@ -2,11 +2,11 @@
 
 Windows-Werkzeug für die schrittweise Übertragung von WAV-Aufnahmen in SID-Musik für den MEGA65.
 
-**Stage 1b · Mehrstimmige Notenerkennung und MIDI-Export** analysiert bis zu sechs gleichzeitig erklingende Töne. Die einstimmige Analyse aus Stage 1a bleibt für einzelne Melodien verfügbar. Beide Modi exportieren MIDI und CSV. Instrumententrennung, SID-Synthese und SID-Export sind spätere Schritte.
+**Stage 1c · KI-gestützte Instrumententrennung** zerlegt eine WAV-Aufnahme lokal in Gesang, Bass, Schlagzeug und übrige Instrumente. Du kannst die Spuren anhören, einzeln analysieren und die erkannten Noten als MIDI und CSV exportieren. Die ein- und mehrstimmigen Modi aus Stage 1a und 1b funktionieren weiter ohne KI. SID-Synthese und SID-Export folgen später.
 
 ## Schnellstart unter Windows
 
-Vorausgesetzt wird das .NET Framework 4.8 oder 4.8.1 mit dem enthaltenen C#-Compiler. Es werden keine NuGet-Pakete, Python-Installation oder Cloud-Dienste benötigt.
+Vorausgesetzt wird das .NET Framework 4.8 oder 4.8.1 mit dem enthaltenen C#-Compiler. Für die optionale KI-Trennung brauchst du Windows x64, eine Internetverbindung für die erste Einrichtung und einige GB freien Platz. Eine separate Python-Installation oder Grafikkarte ist nicht erforderlich.
 
 1. Repository klonen oder das GitHub-ZIP entpacken.
 2. **WAV2SID65.cmd** doppelt anklicken. Das Skript kompiliert die Programme lokal im Unterordner `bin` und öffnet die Windows-Anwendung. Zum erneuten Start ohne Build genügt `bin\WAV2SID65.exe`.
@@ -14,6 +14,29 @@ Vorausgesetzt wird das .NET Framework 4.8 oder 4.8.1 mit dem enthaltenen C#-Comp
 4. Über **MIDI speichern** oder **CSV speichern** einen neuen Dateinamen wählen. Existierende Dateien bleiben erhalten.
 
 Die Analyse läuft lokal. Zum Ausprobieren eignet sich ein einzelner, klar gehaltener C-Dur-Dreiklang (C4, E4, G4). Die Tabelle sollte drei zeitlich überlappende Zeilen mit den MIDI-Nummern 60, 64 und 67 enthalten. In einer MIDI-Pianorolle sind die drei Töne übereinander sichtbar.
+
+## Eine Aufnahme in vier Spuren trennen
+
+1. **KI einrichten** anklicken oder einmalig `KI-einrichten.cmd` ausführen. Die Einrichtung lädt mehrere hundert MB und prüft das Modell mit einem erzeugten 110-Hz-Ton. Das kann einige Minuten dauern.
+2. WAV-Datei öffnen, **KI-Spuren trennen** wählen und einen neuen Ordnernamen angeben. Für `Lied.wav` ist `Lied.spuren` neben der Aufnahme voreingestellt. Ein bestehender Ordner wird nicht überschrieben.
+3. Die Trennung läuft auf der CPU. Der Fortschritt wird abschnittsweise angezeigt. **Abbrechen** beendet die Verarbeitung nach dem laufenden Abschnitt. Erst nach Prüfung aller vier WAV-Dateien wird der Zielordner sichtbar.
+4. Nach Abschluss ist der Bass ausgewählt. Über die Liste kannst du zwischen Original und Einzelspuren wechseln. **Anhören** spielt die ausgewählte Aufnahme ab, **Stopp** beendet die Wiedergabe. **Spurordner** öffnet die vier WAV-Dateien im Explorer.
+5. Für jede tonale Spur lassen sich MIDI und CSV separat speichern. Mit **Mehrstimmig** kannst du die Vorauswahl wechseln. Der MIDI-Export enthält immer nur die aktuell analysierte Aufnahme.
+
+| Auswahl | Datei | Vorauswahl |
+| --- | --- | --- |
+| Gesang | `vocals.wav` | einstimmig |
+| Bass | `bass.wav` | einstimmig |
+| Schlagzeug | `drums.wav` | nur WAV und Wiedergabe, keine Drum-MIDI-Erkennung |
+| Übrige Instrumente | `other.wav` | mehrstimmig mit bis zu sechs Tönen |
+
+Beim erneuten Öffnen des Originals erkennt das Programm die vier Spuren im voreingestellten Ordner, wenn sie mindestens so neu sind wie das Original. Bei anderen Ordnernamen kannst du die einzelnen WAV-Dateien direkt öffnen. Windows kann manche Formate des Originals nicht direkt abspielen. Die vier Ausgaben sind Stereo-WAV mit 44,1 kHz und 16 Bit PCM.
+
+### Modell und Grenzen
+
+Die Einrichtung legt uv, eine eigene Python-3.12-Umgebung, PyTorch und TorchAudio 2.8 für CPU sowie [Hybrid Demucs](https://docs.pytorch.org/audio/2.8.0/tutorials/hybrid_demucs_tutorial.html) unter `.ki` im Projekt ab. Die Pakete und Modellgewichte werden unter anderem von PyPI, GitHub und PyTorch bezogen. Nach erfolgreicher Einrichtung stehen sie lokal bereit. Die WAV-Datei wird nicht hochgeladen. Bei Installationsfehlern zeigt `KI-einrichten.cmd` die vollständige Meldung an.
+
+Das Modell `HDEMUCS_HIGH_MUSDB_PLUS` schätzt vier Instrumentengruppen. Gitarre, Klavier und Synthesizer können in derselben Begleitspur liegen. Übersprechen und Artefakte sind möglich, besonders bei elektronischer Musik oder ungewöhnlichen Klangfarben. Ein erfolgreicher Modelltest bestätigt die Verarbeitung und das Dateiformat, nicht die Qualität bei einer konkreten Aufnahme.
 
 ## MIDI-Export
 
@@ -52,15 +75,25 @@ Im Projektordner in PowerShell ausführen.
 .\bin\WAV2SID65-CLI.exe "D:\Audio\Aufnahme.wav"
 .\bin\WAV2SID65-CLI.exe "D:\Audio\Aufnahme.wav" "D:\Audio\Aufnahme.noten.csv"
 .\bin\WAV2SID65-CLI.exe --poly "D:\Audio\Akkorde.wav" "D:\Audio\Akkorde.mid"
+.\KI-einrichten.cmd
+.\bin\WAV2SID65-CLI.exe --separate "D:\Audio\Lied.wav"
+.\bin\WAV2SID65-CLI.exe "D:\Audio\Lied.spuren\bass.wav" "D:\Audio\Bass.mid"
+.\bin\WAV2SID65-CLI.exe --poly "D:\Audio\Lied.spuren\other.wav" "D:\Audio\Begleitung.mid"
 ```
 
 Die CLI bleibt ohne `--poly` einstimmig. Die Endung `.mid` oder `.midi` wählt den MIDI-Export. Sonst wird CSV geschrieben, ohne Ausgabepfad direkt auf die Standardausgabe. Statusmeldungen gehen an den Fehlerkanal. Rückgabewert 0 bedeutet Erfolg, auch bei Stille mit leerer Notenliste. 1 kennzeichnet einen Verarbeitungsfehler und 2 ungültige Argumente.
+
+Mit `--separate` ist der optionale zweite Pfad der neu anzulegende Spurordner. Die CLI schreibt dessen Pfad auf die Standardausgabe und Fortschrittsmeldungen auf den Fehlerkanal. Strg+C fordert einen Abbruch an.
+
+Stage 1c ergänzt Prüfungen der Spurausgabe und Fehlerbehandlung. Nach der Einrichtung kannst du die Tests der Überblendungen mit `.\.ki\env\Scripts\python.exe tests\test_separation.py` und den Modelltest mit `.\.ki\env\Scripts\python.exe -I -X utf8 ai\separate.py --check` wiederholen.
 
 Stage 1b prüft unter anderem Dreiklänge bei acht Abtastraten, sechs gleichzeitige Töne, leise Akkordtöne, Überlappungen, erneute Anschläge und die Struktur und Zeitpositionen der exportierten MIDI-Ereignisse.
 
 Der Testlauf erzeugt temporäre Prüfsignale, darunter alle 61 Halbtöne von A1 bis A6 bei acht Abtastraten. Er prüft auch PCM- und Float-Formate, gegenphasiges Stereo, Obertöne, Vibrato, Verstimmung, Pausen, direkte Tonwechsel, Stille, Rauschen, ungültige Dateien und den Schutz vorhandener Dateien. Die synthetischen Tests messen keine allgemeine Trefferquote für echte Musikaufnahmen.
 
 ## Aufbau
+
+- `src/Separation.cs` startet und überwacht den lokalen Python-Prozess und prüft die vier Ausgabedateien. `ai/separate.py` liest die ursprünglichen Audiodaten, resampelt fortlaufend auf 44,1 kHz und verarbeitet acht Sekunden pro Modellaufruf mit einer Sekunde Überblendung.
 
 - `src/Wave.cs` liest WAV-Blöcke und reduziert die Abtastrate für die Analyse durch Mittelung kleiner Samplegruppen.
 - `src/Pitch.cs` schätzt die Grundfrequenz mit einer Variante des YIN-Verfahrens. Die Analyse vergleicht 24-ms-Fenster bei verschiedenen Zeitverschiebungen und verfeinert das Minimum durch quadratische Interpolation. Der Pegelfilter liegt bei −60 dBFS RMS ohne Gleichanteil. Mindestens sechs passende Frames bilden eine Note. Bis zu zwei abweichende Frames werden überbrückt, wenn dieselbe Tonhöhe zurückkehrt.
