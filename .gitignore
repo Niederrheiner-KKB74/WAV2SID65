@@ -1,0 +1,7 @@
+/bin/
+*.wav
+*.WAV
+*.csv
+*.CSV
+.vs/
+*.user
