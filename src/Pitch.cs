@@ -14,6 +14,7 @@ namespace Wav2Sid65
         public double Hz { get; set; }
         public double Cents { get { return 1200 * Math.Log(Hz / 440, 2) - 100 * (Midi - 69); } }
         public double Periodicity { get; set; }
+        public double LevelDb { get; set; }
     }
 
     public static class Pitch

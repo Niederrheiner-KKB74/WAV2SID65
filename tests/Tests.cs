@@ -24,7 +24,8 @@ static class Tests
     }
 
     static void Make(Func<double, double> signal, double seconds = 0.6, int rate = 44100,
-                     int bits = 16, bool fp = false, int stereo = 0, bool extensible = false)
+                     int bits = 16, bool fp = false, int stereo = 0, bool extensible = false,
+                     Func<double, double> right = null)
     {
         int n = (int)Math.Round(seconds * rate);
         int channels = stereo == 0 ? 1 : 2;
@@ -48,7 +49,7 @@ static class Tests
             {
                 double x = signal(i / (double)rate);
                 Sample(w, x, bits, fp);
-                if (channels == 2) Sample(w, stereo * x, bits, fp);
+                if (channels == 2) Sample(w, right == null ? stereo*x : right(i / (double)rate), bits, fp);
             }
             if ((n*align & 1) != 0) w.Write((byte)0);
             w.Seek(4, SeekOrigin.Begin);
@@ -74,6 +75,130 @@ static class Tests
         try { Wave.Load(path); }
         catch (InvalidDataException) { checks++; return; }
         throw new Exception("Invalid WAV accepted");
+    }
+
+    static double Key(double t, int key)
+    {
+        return Tone(t, 440 * Math.Pow(2, (key - 69) / 12.0));
+    }
+
+    static void ExpectKeys(Analysis result, params int[] keys)
+    {
+        Check(result.Notes.Count == keys.Length, "Expected " + keys.Length + " tones, got " + result.Notes.Count);
+        foreach (int key in keys)
+        {
+            Note note = result.Notes.Find(n => n.Midi == key);
+            Check(note != null && Math.Abs(note.Cents) < 10, "Missing or inaccurate key " + key);
+            Check(note.Start <= 0.045 && note.End >= result.Duration-0.045, "Shortened key " + key);
+        }
+    }
+
+    static int ReadDelta(BinaryReader reader)
+    {
+        int ticks = 0;
+        for (int i = 0; i < 4; i++)
+        {
+            byte b = reader.ReadByte();
+            ticks = ticks * 128 + (b & 127);
+            if (b < 128) return ticks;
+        }
+        throw new Exception("Invalid MIDI delta");
+    }
+
+    static void CheckMidi(byte[] bytes, Analysis result)
+    {
+        using (var r = new BinaryReader(new MemoryStream(bytes)))
+        {
+            Check(BitConverter.ToString(r.ReadBytes(18)) ==
+                "4D-54-68-64-00-00-00-06-00-00-00-01-01-E0-4D-54-72-6B", "MIDI header");
+            int length = 0;
+            for (int i = 0; i < 4; i++) length = length*256 + r.ReadByte();
+            Check(length == bytes.Length - 22, "Track size");
+            Check(BitConverter.ToString(r.ReadBytes(7)) == "00-FF-51-03-07-A1-20", "Tempo");
+            int tick = 0, started = 0;
+            var active = new Note[128];
+            for (int i = 0; i < 2*result.Notes.Count; i++)
+            {
+                tick += ReadDelta(r);
+                int status = r.ReadByte(), key = r.ReadByte(), velocity = r.ReadByte();
+                if (status == 0x90)
+                {
+                    var n = result.Notes[started++];
+                    Check(active[key] == null && velocity > 0 && velocity < 128, "MIDI onset");
+                    Check(n.Midi == key && Math.Abs(n.Start*960 - tick) <= 0.5, "Start tick");
+                    active[key] = n;
+                }
+                else
+                {
+                    Check(status == 0x80 && active[key] != null && velocity == 0, "MIDI release");
+                    Check(Math.Abs(active[key].End*960 - tick) <= 0.5, "End tick");
+                    active[key] = null;
+                }
+            }
+            tick += ReadDelta(r);
+            Check(started == result.Notes.Count && Math.Abs(tick-result.Duration*960) <= 0.5, "Total time");
+            Check(BitConverter.ToString(r.ReadBytes(3)) == "FF-2F-00" && r.BaseStream.Position == bytes.Length,
+                  "End of track");
+        }
+    }
+
+    static void Stage1b()
+    {
+        foreach (int rate in new[] {8000, 11025, 16000, 22050, 44100, 48000, 96000, 192000})
+        {
+            Make(t => (Key(t,60) + Key(t,64) + Key(t,67)) / 3, rate: rate);
+            ExpectKeys(new Analysis(path, true), 60,64,67);
+        }
+        Make(t => (Key(t,48)+Key(t,55)+Key(t,60)+Key(t,64)+Key(t,67)+Key(t,70))/6);
+        ExpectKeys(new Analysis(path, true), 48,55,60,64,67,70);
+        Make(t => (Key(t,60) + 0.15*Key(t,64) + Key(t,67))/3);
+        ExpectKeys(new Analysis(path, true), 60,64,67);
+        Make(t => (Key(t,60)+Key(t,64))/2, stereo: 1, right: t => (Key(t,60)-Key(t,64))/2);
+        ExpectKeys(new Analysis(path, true), 60,64);
+        Make(t => (Key(t,57) + 0.4*Key(t,69) + 0.2*Tone(t,660))*Math.Exp(-t));
+        ExpectKeys(new Analysis(path, true), 57);
+        Make(t => (Key(t,57)+Key(t,69))/2);
+        ExpectKeys(new Analysis(path, true), 57,69);
+        Make(t => 0);
+        ExpectKeys(new Analysis(path, true));
+        var noise = new Random(651);
+        Make(t => noise.NextDouble()-0.5);
+        ExpectKeys(new Analysis(path, true));
+
+        Make(t => ((t >= 0.2 && t < 1.2 ? Key(t,60) : 0)
+                 + (t >= 0.4 && t < 1.4 ? Key(t,64) : 0)
+                 + (t >= 0.6 && t < 1.0 ? Key(t,67) : 0))/3, seconds: 1.6);
+        var chord = new Analysis(path, true);
+        Check(chord.Notes.Count == 3, "Overlap count");
+        int[] keys = {60,64,67};
+        double[] ends = {1.2,1.4,1.0};
+        for (int i = 0; i < keys.Length; i++)
+        {
+            Note n = chord.Notes[i];
+            Check(n.Midi == keys[i] && Math.Abs(n.Start-0.2*(i+1)) <= 0.025, "Overlap start");
+            Check(Math.Abs(n.End-ends[i]) <= 0.025, "Overlap end");
+        }
+        var csv = new StringWriter();
+        chord.WriteCsv(csv);
+        Check(csv.ToString().Contains("Pegel_dBFS") && csv.ToString().Contains(";G4;67;"), "Poly CSV");
+        chord.Save(path + ".MID");
+        CheckMidi(File.ReadAllBytes(path + ".MID"), chord);
+        try { chord.Save(path + ".MID"); throw new Exception("Overwrote MIDI"); }
+        catch (IOException) { checks++; }
+
+        Make(t => t < 0.3 || (t > 0.5 && t < 0.9) ? Key(t,69) : 0, seconds: 1.2);
+        var repeat = new Analysis(path, true);
+        Check(repeat.Notes.Count == 2 && repeat.Notes[0].End < repeat.Notes[1].Start, "Replayed key");
+        repeat.Save(path + ".midi");
+        CheckMidi(File.ReadAllBytes(path + ".midi"), repeat);
+        Make(t => t < 18.1 ? 0 : Key(t,69), seconds: 18.6, rate: 8000);
+        var mono = new Analysis(path);
+        Check(mono.Notes.Count == 1, "Long leading silence");
+        using (var buffer = new MemoryStream())
+        {
+            Midi.Write(buffer, mono.Notes, mono.Duration, false);
+            CheckMidi(buffer.ToArray(), mono);
+        }
     }
 
     static void Run()
@@ -141,6 +266,7 @@ static class Tests
         Make(t => double.NaN, bits: 32, fp: true); Reject();
         Make(t => 0, seconds: 0); Reject();
         Make(t => 0, rate: 4000); Reject();
+        Stage1b();
     }
 
     static int Main()
@@ -148,6 +274,12 @@ static class Tests
         path = Path.GetTempFileName();
         try { Run(); Console.WriteLine("OK: {0} checks", checks); return 0; }
         catch (Exception e) { Console.Error.WriteLine(e); return 1; }
-        finally { File.Delete(path); File.Delete(path + ".csv"); }
+        finally
+        {
+            File.Delete(path);
+            File.Delete(path + ".csv");
+            File.Delete(path + ".MID");
+            File.Delete(path + ".midi");
+        }
     }
 }

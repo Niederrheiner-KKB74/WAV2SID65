@@ -11,12 +11,13 @@ namespace Wav2Sid65
         public bool FloatingPoint;
         public double Seconds, AnalysisRate;
         public float[] Samples;
+        public float[] Side;
         public string ChannelMode;
 
-        public static Wave Load(string path)
+        public static Wave Load(string path, bool keepStereo = false)
         {
             using (var reader = new BinaryReader(File.OpenRead(path)))
-                return Read(reader);
+                return Read(reader, keepStereo);
         }
 
         static string Tag(BinaryReader reader)
@@ -29,7 +30,7 @@ namespace Wav2Sid65
             if (!valid) throw new InvalidDataException(message);
         }
 
-        static Wave Read(BinaryReader reader)
+        static Wave Read(BinaryReader reader, bool keepStereo)
         {
             Stream stream = reader.BaseStream;
             Check(stream.Length >= 12 && Tag(reader) == "RIFF", "Keine RIFF-WAV-Datei.");
@@ -86,7 +87,7 @@ namespace Wav2Sid65
             wave.Seconds = frames / (double)wave.SampleRate;
             Check(wave.Seconds <= 1800, "Bitte höchstens 30 Minuten pro Datei analysieren.");
             stream.Position = start;
-            wave.Decode(reader, (int)frames, align);
+            wave.Decode(reader, (int)frames, align, keepStereo);
             return wave;
         }
 
@@ -107,7 +108,7 @@ namespace Wav2Sid65
             }
         }
 
-        void Decode(BinaryReader reader, int frames, int align)
+        void Decode(BinaryReader reader, int frames, int align, bool keepStereo)
         {
             // Integrate small groups before decimation. Preserve the exact effective rate.
             int step = Math.Max(1, (int)Math.Round(SampleRate / 11025.0));
@@ -145,7 +146,12 @@ namespace Wav2Sid65
                 frames -= count;
             }
             ChannelMode = Channels == 1 ? "Mono" : "Stereo (Summe)";
-            if (sidePower > midPower)
+            if (keepStereo && side != null)
+            {
+                if (sidePower > 0) Side = side;
+                ChannelMode = "Stereo";
+            }
+            else if (sidePower > midPower)
             {
                 Samples = side;
                 ChannelMode = "Stereo (Differenz)";

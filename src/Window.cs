@@ -12,8 +12,11 @@ namespace Wav2Sid65
         static readonly Color Accent = Color.FromArgb(0, 111, 108);
         readonly Button open = ActionButton("WAV öffnen ...", Accent);
         readonly Button save = ActionButton("CSV speichern ...", Ink);
+        readonly Button midi = ActionButton("MIDI speichern ...", Accent);
+        readonly CheckBox poly = new CheckBox { Text = "Mehrstimmig", Checked = true,
+            AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(6, 0, 14, 0) };
         readonly Label summary = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft,
-            AutoEllipsis = true, Text = "Eine einstimmige Aufnahme öffnen oder eine WAV-Datei hier ablegen." };
+            AutoEllipsis = true, Text = "WAV-Datei öffnen oder hier ablegen. Für eine einzelne Melodie „Mehrstimmig“ abwählen." };
         readonly DataGridView grid = new DataGridView();
         Analysis result;
         string source;
@@ -38,14 +41,14 @@ namespace Wav2Sid65
 
         Window()
         {
-            Text = "WAV2SID65  ·  Stage 1a";
+            Text = "WAV2SID65  ·  Stage 1b";
             AutoScaleMode = AutoScaleMode.Dpi;
             Font = new Font("Segoe UI", 10);
             ForeColor = Ink;
             BackColor = Color.FromArgb(241, 245, 249);
             StartPosition = FormStartPosition.CenterScreen;
             ClientSize = new Size(960, 550);
-            MinimumSize = new Size(760, 380);
+            MinimumSize = new Size(840, 380);
             Padding = new Padding(20);
             var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4 };
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -53,28 +56,37 @@ namespace Wav2Sid65
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            var bar = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 3, RowCount = 1 };
+            var bar = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 5, RowCount = 1 };
             bar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            bar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            bar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             bar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             bar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             bar.Controls.Add(new Label { Text = "WAV2SID65", Font = new Font("Segoe UI", 19, FontStyle.Bold),
                 ForeColor = Ink, AutoSize = true, Anchor = AnchorStyles.Left }, 0, 0);
-            bar.Controls.Add(open, 1, 0);
-            bar.Controls.Add(save, 2, 0);
+            bar.Controls.Add(poly, 1, 0);
+            bar.Controls.Add(open, 2, 0);
+            bar.Controls.Add(save, 3, 0);
+            bar.Controls.Add(midi, 4, 0);
             layout.Controls.Add(bar, 0, 0);
             layout.Controls.Add(summary, 0, 1);
             SetupTable();
             layout.Controls.Add(grid, 0, 2);
             layout.Controls.Add(new Label { AutoSize = true, Padding = new Padding(0, 10, 0, 0),
-                Text = "Einstimmige Analyse    ·    A4 = 440 Hz    ·    B entspricht dem deutschen H    ·    Zeiten in Sekunden" }, 0, 3);
+                Text = "A4 = 440 Hz    ·    B entspricht dem deutschen H    ·    Zeiten in Sekunden    ·    Bis zu sechs Töne gleichzeitig" }, 0, 3);
             Controls.Add(layout);
 
-            save.Enabled = false;
+            save.Enabled = midi.Enabled = false;
+            poly.CheckedChanged += delegate {
+                UpdateMode();
+                if (source != null) Analyze(source);
+            };
             open.Click += delegate {
                 using (var dialog = new OpenFileDialog { Filter = "WAV-Dateien (*.wav)|*.wav|Alle Dateien (*.*)|*.*" })
                     if (dialog.ShowDialog(this) == DialogResult.OK) Analyze(dialog.FileName);
             };
-            save.Click += delegate { Export(); };
+            save.Click += delegate { Export(false); };
+            midi.Click += delegate { Export(true); };
             AllowDrop = true;
             DragEnter += delegate(object sender, DragEventArgs e) {
                 if (open.Enabled && e.Data.GetDataPresent(DataFormats.FileDrop)) e.Effect = DragDropEffects.Copy;
@@ -116,8 +128,16 @@ namespace Wav2Sid65
             Column("Hz", "Hz", "F2");
             Column("Cent", "Cents", "+0.0;-0.0;0.0");
             Column("Periodizität", "Periodicity", "P0");
+            Column("dBFS", "LevelDb", "F1");
+            UpdateMode();
             grid.Columns[3].DefaultCellStyle.ForeColor = Accent;
             grid.Columns[3].DefaultCellStyle.Font = new Font(Font, FontStyle.Bold);
+        }
+
+        void UpdateMode()
+        {
+            grid.Columns[7].Visible = !poly.Checked;
+            grid.Columns[8].Visible = poly.Checked;
         }
 
         void Column(string title, string property, string format)
@@ -131,32 +151,37 @@ namespace Wav2Sid65
         async void Analyze(string path)
         {
             if (!open.Enabled) return;
-            open.Enabled = save.Enabled = false;
+            bool multi = poly.Checked;
+            open.Enabled = save.Enabled = midi.Enabled = poly.Enabled = false;
             grid.DataSource = null;
             result = null;
             source = path;
-            Text = "WAV2SID65  ·  Stage 1a  ·  " + Path.GetFileName(path);
+            Text = "WAV2SID65  ·  Stage 1b  ·  " + Path.GetFileName(path);
             summary.Text = "Tonhöhen werden analysiert ...";
             UseWaitCursor = true;
             try
             {
-                result = await Task.Run(() => new Analysis(path));
+                result = await Task.Run(() => new Analysis(path, multi));
                 grid.DataSource = result.Notes;
                 summary.Text = result.Summary;
-                save.Enabled = result.Notes.Count > 0;
+                save.Enabled = midi.Enabled = result.Notes.Count > 0;
             }
             catch (Exception e) { summary.Text = "Fehler beim Öffnen. " + e.Message; }
-            finally { UseWaitCursor = false; open.Enabled = true; }
+            finally { UseWaitCursor = false; open.Enabled = poly.Enabled = true; }
         }
 
-        void Export()
+        void Export(bool asMidi)
         {
-            using (var dialog = new SaveFileDialog { Filter = "CSV-Datei (*.csv)|*.csv",
-                Title = "Neue CSV-Datei anlegen", OverwritePrompt = false,
-                FileName = Path.GetFileNameWithoutExtension(source) + ".noten.csv" })
+            string ext = asMidi ? ".mid" : ".csv";
+            using (var dialog = new SaveFileDialog {
+                Filter = asMidi ? "MIDI-Datei (*.mid)|*.mid" : "CSV-Datei (*.csv)|*.csv",
+                Title = asMidi ? "Neue MIDI-Datei anlegen" : "Neue CSV-Datei anlegen", OverwritePrompt = false,
+                FileName = Path.GetFileNameWithoutExtension(source) + ".noten" + ext })
             {
                 if (dialog.ShowDialog(this) != DialogResult.OK) return;
-                try { result.Save(dialog.FileName); }
+                string path = dialog.FileName;
+                if (!path.EndsWith(ext, StringComparison.OrdinalIgnoreCase)) path += ext;
+                try { result.Save(path); }
                 catch (Exception e) { MessageBox.Show(this, e.Message, "Speichern fehlgeschlagen"); }
             }
         }
