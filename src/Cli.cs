@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Threading;
 
 namespace Wav2Sid65
 {
@@ -7,12 +8,32 @@ namespace Wav2Sid65
     {
         static int Main(string[] args)
         {
+            if ((args.Length == 2 || args.Length == 3) && args[0] == "--separate")
+            {
+                using (var cancel = new CancellationTokenSource())
+                {
+                    Console.CancelKeyPress += delegate(object sender, ConsoleCancelEventArgs e) {
+                        e.Cancel = true;
+                        cancel.Cancel();
+                    };
+                    try
+                    {
+                        string target = args.Length == 3 ? args[2] : Separation.DefaultTarget(args[1]);
+                        var progress = new Progress<int>(p => Console.Error.WriteLine("Demucs {0} %", p));
+                        Console.WriteLine(Separation.Run(args[1], target, progress, cancel.Token));
+                        return 0;
+                    }
+                    catch (OperationCanceledException) { Console.Error.WriteLine("Abgebrochen."); return 1; }
+                    catch (Exception e) { Console.Error.WriteLine("Fehler: " + e.Message); return 1; }
+                }
+            }
             bool poly = args.Length > 0 && args[0] == "--poly";
             int first = poly ? 1 : 0;
             bool help = args.Length == 1 && (args[0] == "--help" || args[0] == "/?");
             if (help || args.Length <= first || args.Length > first+2 || args[first].StartsWith("--"))
             {
                 Console.Error.WriteLine("WAV2SID65-CLI.exe [--poly] Aufnahme.wav [NeueDatei.mid|NeueDatei.csv]");
+                Console.Error.WriteLine("WAV2SID65-CLI.exe --separate Aufnahme.wav [NeuerSpurordner]");
                 return help ? 0 : 2;
             }
             try

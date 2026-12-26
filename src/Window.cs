@@ -1,6 +1,9 @@
 using System;
 using System.Drawing;
 using System.IO;
+using System.Threading;
+using System.Runtime.InteropServices;
+using System.Diagnostics;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
@@ -13,6 +16,18 @@ namespace Wav2Sid65
         readonly Button open = ActionButton("WAV öffnen ...", Accent);
         readonly Button save = ActionButton("CSV speichern ...", Ink);
         readonly Button midi = ActionButton("MIDI speichern ...", Accent);
+        readonly Button separate = ActionButton("KI-Spuren trennen", Accent);
+        readonly Button play = ActionButton("Anhören", Ink);
+        readonly Button stop = ActionButton("Stopp", Ink);
+        readonly Button folder = ActionButton("Spurordner", Ink);
+        readonly ComboBox tracks = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList,
+            Width = 176, Margin = new Padding(12, 9, 12, 0) };
+        string original, directory;
+        CancellationTokenSource cancellation;
+        bool updating, installing;
+
+        [DllImport("winmm.dll", CharSet = CharSet.Unicode)]
+        static extern bool PlaySound(string file, IntPtr module, int flags);
         readonly CheckBox poly = new CheckBox { Text = "Mehrstimmig", Checked = true,
             AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(6, 0, 14, 0) };
         readonly Label summary = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft,
@@ -41,17 +56,18 @@ namespace Wav2Sid65
 
         Window()
         {
-            Text = "WAV2SID65  ·  Stage 1b";
+            Text = "WAV2SID65  ·  Stage 1c";
             AutoScaleMode = AutoScaleMode.Dpi;
             Font = new Font("Segoe UI", 10);
             ForeColor = Ink;
             BackColor = Color.FromArgb(241, 245, 249);
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(960, 550);
+            ClientSize = new Size(960, 610);
             MinimumSize = new Size(840, 380);
             Padding = new Padding(20);
-            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4 };
+            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5 };
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
@@ -69,17 +85,36 @@ namespace Wav2Sid65
             bar.Controls.Add(save, 3, 0);
             bar.Controls.Add(midi, 4, 0);
             layout.Controls.Add(bar, 0, 0);
-            layout.Controls.Add(summary, 0, 1);
+            var audio = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, Padding = new Padding(0, 8, 0, 0) };
+            audio.Controls.AddRange(new Control[] { separate, tracks, play, stop, folder });
+            layout.Controls.Add(audio, 0, 1);
+            layout.Controls.Add(summary, 0, 2);
             SetupTable();
-            layout.Controls.Add(grid, 0, 2);
+            layout.Controls.Add(grid, 0, 3);
             layout.Controls.Add(new Label { AutoSize = true, Padding = new Padding(0, 10, 0, 0),
-                Text = "A4 = 440 Hz    ·    B entspricht dem deutschen H    ·    Zeiten in Sekunden    ·    Bis zu sechs Töne gleichzeitig" }, 0, 3);
+                Text = "A4 = 440 Hz    ·    B entspricht dem deutschen H    ·    Zeiten in Sekunden    ·    Bis zu sechs Töne gleichzeitig" }, 0, 4);
             Controls.Add(layout);
 
             save.Enabled = midi.Enabled = false;
+            SetTracks(null);
+            EnableAudio();
+            separate.Click += delegate { Separate(); };
+            tracks.SelectedIndexChanged += delegate { if (!updating) SelectTrack(); };
+            play.Click += delegate {
+                if (!PlaySound(source, IntPtr.Zero, 0x20003))
+                    MessageBox.Show(this, "Dieses WAV-Format kann Windows hier nicht wiedergeben.");
+            };
+            stop.Click += delegate { StopAudio(); };
+            folder.Click += delegate {
+                if (Directory.Exists(directory)) Process.Start("explorer.exe", "\"" + directory + "\"");
+            };
+            FormClosing += delegate(object sender, FormClosingEventArgs e) {
+                StopAudio();
+                if (cancellation != null) { e.Cancel = true; CancelSeparation(); }
+            };
             poly.CheckedChanged += delegate {
                 UpdateMode();
-                if (source != null) Analyze(source);
+                if (!updating && source != null) AnalyzeCurrent(source);
             };
             open.Click += delegate {
                 using (var dialog = new OpenFileDialog { Filter = "WAV-Dateien (*.wav)|*.wav|Alle Dateien (*.*)|*.*" })
@@ -148,26 +183,154 @@ namespace Wav2Sid65
             grid.Columns.Add(col);
         }
 
-        async void Analyze(string path)
+        void StopAudio() { PlaySound(null, IntPtr.Zero, 0); }
+
+        void SetTracks(string path)
+        {
+            updating = true;
+            directory = path;
+            tracks.Items.Clear();
+            tracks.Items.Add("Original");
+            if (path != null) tracks.Items.AddRange(new object[] { "Gesang", "Bass", "Schlagzeug", "Übrige Instrumente" });
+            tracks.SelectedIndex = 0;
+            updating = false;
+        }
+
+        void EnableAudio()
+        {
+            separate.Enabled = !installing && (!Separation.Installed || original != null);
+            separate.Text = Separation.Installed ? "KI-Spuren trennen" : "KI einrichten ...";
+            tracks.Enabled = folder.Enabled = directory != null;
+            play.Enabled = stop.Enabled = source != null;
+        }
+
+        void Analyze(string path)
         {
             if (!open.Enabled) return;
+            original = Path.GetFullPath(path);
+            string existing = Separation.DefaultTarget(original);
+            bool complete = Array.TrueForAll(Separation.Names, n => File.Exists(Path.Combine(existing, n + ".wav"))
+                && File.GetLastWriteTimeUtc(Path.Combine(existing, n + ".wav")) >= File.GetLastWriteTimeUtc(original));
+            SetTracks(complete ? existing : null);
+            AnalyzeCurrent(original);
+        }
+
+        void SelectTrack()
+        {
+            int i = tracks.SelectedIndex;
+            if (i < 0 || !open.Enabled) return;
+            string path = i == 0 ? original : Path.Combine(directory, Separation.Names[i-1] + ".wav");
+            updating = true;
+            poly.Checked = i == 0 || i == 4;
+            updating = false;
+            AnalyzeCurrent(path);
+        }
+
+        void CancelSeparation()
+        {
+            cancellation.Cancel();
+            separate.Enabled = false;
+            summary.Text = "Abbruch nach dem laufenden Abschnitt ...";
+        }
+
+        async void Separate()
+        {
+            if (cancellation != null) { CancelSeparation(); return; }
+            if (!Separation.Installed)
+            {
+                if (MessageBox.Show(this, "Python, CPU-Pakete und Hybrid Demucs lokal im Projekt einrichten? " +
+                    "Der einmalige Download benötigt mehrere hundert MB. Deine Aufnahme bleibt auf diesem PC.",
+                    "KI einrichten", MessageBoxButtons.OKCancel) != DialogResult.OK) return;
+                installing = true;
+                separate.Enabled = false;
+                try
+                {
+                    string root = Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, ".."));
+                    var info = new ProcessStartInfo(Path.Combine(root, "KI-einrichten.cmd"), "--batch") {
+                        WorkingDirectory = root, UseShellExecute = true };
+                    using (var setup = Process.Start(info)) await Task.Run(() => setup.WaitForExit());
+                    if (!Separation.Installed)
+                        MessageBox.Show(this, "Einrichtung fehlgeschlagen. KI-einrichten.cmd für Details direkt starten.");
+                }
+                catch (Exception e) { MessageBox.Show(this, e.Message); }
+                finally { installing = false; if (open.Enabled) EnableAudio(); }
+                return;
+            }
+            if (original == null) return;
+            string target = Separation.DefaultTarget(original);
+            using (var dialog = new SaveFileDialog { Title = "Neuen Spurordner anlegen",
+                FileName = Path.GetFileName(target), InitialDirectory = Path.GetDirectoryName(target),
+                AddExtension = false, OverwritePrompt = false })
+            {
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                target = dialog.FileName;
+            }
+            StopAudio();
+            open.Enabled = save.Enabled = midi.Enabled = tracks.Enabled = poly.Enabled = false;
+            play.Enabled = stop.Enabled = folder.Enabled = false;
+            separate.Text = "Abbrechen";
+            summary.Text = "Hybrid Demucs wird geladen ...";
+            cancellation = new CancellationTokenSource();
+            var progress = new Progress<int>(p => {
+                if (cancellation != null && !cancellation.IsCancellationRequested)
+                    summary.Text = "Instrumente werden getrennt ... " + p + " %";
+            });
+            string completed = null;
+            try
+            {
+                completed = await Task.Run(() => Separation.Run(original, target, progress, cancellation.Token));
+            }
+            catch (OperationCanceledException) { summary.Text = "Trennung abgebrochen."; }
+            catch (Exception e) { summary.Text = "Trennung fehlgeschlagen."; MessageBox.Show(this, e.Message); }
+            finally
+            {
+                cancellation.Dispose();
+                cancellation = null;
+                open.Enabled = true;
+                poly.Enabled = tracks.SelectedIndex != 3;
+                save.Enabled = midi.Enabled = result != null && result.Notes.Count > 0;
+                EnableAudio();
+            }
+            if (completed != null)
+            {
+                SetTracks(completed);
+                tracks.SelectedIndex = 2;
+            }
+        }
+
+        async void AnalyzeCurrent(string path)
+        {
+            if (!open.Enabled) return;
+            StopAudio();
             bool multi = poly.Checked;
             open.Enabled = save.Enabled = midi.Enabled = poly.Enabled = false;
+            tracks.Enabled = separate.Enabled = play.Enabled = stop.Enabled = folder.Enabled = false;
             grid.DataSource = null;
             result = null;
             source = path;
-            Text = "WAV2SID65  ·  Stage 1b  ·  " + Path.GetFileName(path);
+            Text = "WAV2SID65  ·  Stage 1c  ·  " + Path.GetFileName(path);
             summary.Text = "Tonhöhen werden analysiert ...";
             UseWaitCursor = true;
             try
             {
+                if (tracks.SelectedIndex == 3)
+                {
+                    summary.Text = "Schlagzeug als WAV verfügbar. Die Tonhöhenerkennung ist für diese Spur deaktiviert.";
+                    return;
+                }
                 result = await Task.Run(() => new Analysis(path, multi));
                 grid.DataSource = result.Notes;
                 summary.Text = result.Summary;
                 save.Enabled = midi.Enabled = result.Notes.Count > 0;
             }
             catch (Exception e) { summary.Text = "Fehler beim Öffnen. " + e.Message; }
-            finally { UseWaitCursor = false; open.Enabled = poly.Enabled = true; }
+            finally
+            {
+                UseWaitCursor = false;
+                open.Enabled = true;
+                poly.Enabled = tracks.SelectedIndex != 3;
+                EnableAudio();
+            }
         }
 
         void Export(bool asMidi)

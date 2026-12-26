@@ -1,0 +1,37 @@
+name: Windows separation test
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'ai/**'
+      - 'KI-einrichten.cmd'
+      - 'src/Separation.cs'
+      - 'tests/test_separation.py'
+      - '.github/workflows/separation.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  demucs:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and test C# tools
+        run: .\build.cmd test
+      - name: Install CPU runtime and test Hybrid Demucs
+        run: .\KI-einrichten.cmd --batch
+      - name: Check streaming and exports
+        run: .\.ki\env\Scripts\python.exe tests\test_separation.py
+      - name: Check CLI with a generated calibration signal
+        shell: pwsh
+        run: |
+          .\.ki\env\Scripts\python.exe -c "import numpy as np, soundfile as sf; t=np.arange(44100)/44100; sf.write('bin/test signal.wav', 0.3*np.sin(2*np.pi*110*t), 44100)"
+          .\bin\WAV2SID65-CLI.exe --separate 'bin\test signal.wav'
+          if ($LASTEXITCODE -ne 0) { throw 'Separation failed' }
+          .\bin\WAV2SID65-CLI.exe 'bin\test signal.spuren\bass.wav' bin\test.mid
+          if ($LASTEXITCODE -ne 0) { throw 'MIDI export failed' }

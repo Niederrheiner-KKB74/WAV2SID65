@@ -201,6 +201,58 @@ static class Tests
         }
     }
 
+    static void Stage1c()
+    {
+        string destination = path + " Spuren ä";
+        Check(Separation.DefaultTarget(path + ".wav") == path + ".spuren", "Default stem directory");
+        Make(t => Key(t,57), rate: 44100, stereo: 1);
+        // Build a canonical PCM fixture without the extra JUNK block from Make().
+        byte[] raw = File.ReadAllBytes(path);
+        byte[] pcm = new byte[raw.Length-12];
+        Array.Copy(raw, pcm, 12);
+        Array.Copy(raw, 24, pcm, 12, raw.Length-24);
+        BitConverter.GetBytes(pcm.Length-8).CopyTo(pcm, 4);
+        string partial = null;
+        try
+        {
+            Separation.Publish(destination, temp => {
+                partial = temp;
+                Directory.CreateDirectory(temp);
+                foreach (string name in Separation.Names)
+                    File.WriteAllBytes(Path.Combine(temp, name+".wav"), name == "other" ? new byte[1] : pcm);
+            });
+            throw new Exception("Invalid stem published");
+        }
+        catch (InvalidDataException) { Check(!Directory.Exists(destination) && !Directory.Exists(partial), "Failed output cleanup"); }
+        try
+        {
+            Separation.Publish(destination, temp => {
+                partial = temp;
+                Directory.CreateDirectory(temp);
+                File.WriteAllBytes(Path.Combine(temp, "bass.wav"), pcm);
+                throw new OperationCanceledException();
+            });
+        }
+        catch (OperationCanceledException) { Check(!Directory.Exists(partial), "Cancelled output cleanup"); }
+        string published = Separation.Publish(destination, temp => {
+            Directory.CreateDirectory(temp);
+            foreach (string name in Separation.Names) File.WriteAllBytes(Path.Combine(temp, name+".wav"), pcm);
+        });
+        try
+        {
+            Check(published == destination && Directory.GetFiles(destination).Length == 4, "Four stems");
+            var bass = new Analysis(Path.Combine(destination, "bass.wav"));
+            Check(bass.Notes.Count == 1 && bass.Notes[0].Midi == 57, "Stem analysis");
+            try { Separation.Publish(destination, temp => { throw new Exception("Overwrote stems"); }); }
+            catch (IOException) { checks++; }
+        }
+        finally
+        {
+            foreach (string name in Separation.Names) File.Delete(Path.Combine(published, name+".wav"));
+            Directory.Delete(published, false);
+        }
+    }
+
     static void Run()
     {
         foreach (int rate in new[] {8000, 11025, 16000, 22050, 44100, 48000, 96000, 192000})
@@ -267,6 +319,7 @@ static class Tests
         Make(t => 0, seconds: 0); Reject();
         Make(t => 0, rate: 4000); Reject();
         Stage1b();
+        Stage1c();
     }
 
     static int Main()

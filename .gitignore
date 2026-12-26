@@ -1,4 +1,9 @@
 /bin/
+/.ki/
+__pycache__/
+*.spuren/
+*.mid
+*.midi
 *.wav
 *.WAV
 *.csv
