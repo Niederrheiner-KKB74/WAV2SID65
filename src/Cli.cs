@@ -28,16 +28,26 @@ namespace Wav2Sid65
                 }
             }
             bool poly = args.Length > 0 && args[0] == "--poly";
-            int first = poly ? 1 : 0;
+            bool multi = args.Length > 0 && args[0] == "--multi";
+            int first = poly || multi ? 1 : 0;
             bool help = args.Length == 1 && (args[0] == "--help" || args[0] == "/?");
             if (help || args.Length <= first || args.Length > first+2 || args[first].StartsWith("--"))
             {
                 Console.Error.WriteLine("WAV2SID65-CLI.exe [--poly] Aufnahme.wav [NeueDatei.mid|NeueDatei.csv]");
                 Console.Error.WriteLine("WAV2SID65-CLI.exe --separate Aufnahme.wav [NeuerSpurordner]");
+                Console.Error.WriteLine("WAV2SID65-CLI.exe --multi Spurordner|Aufnahme.wav [NeueDatei.mid|NeueDatei.csv]");
                 return help ? 0 : 2;
             }
             try
             {
+                if (multi)
+                {
+                    var arrangement = new Arrangement(Arrangement.Resolve(args[first]));
+                    Console.Error.WriteLine(arrangement.Summary);
+                    if (args.Length == first+2) arrangement.Save(args[first+1]);
+                    else arrangement.WriteCsv(Console.Out);
+                    return 0;
+                }
                 var result = new Analysis(args[first], poly);
                 Console.Error.WriteLine(result.Summary);
                 if (args.Length == first+2) result.Save(args[first+1]);

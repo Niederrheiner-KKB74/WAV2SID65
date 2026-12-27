@@ -12,9 +12,27 @@ namespace Wav2Sid65
         public double End { get; set; }
         public double Duration { get { return End - Start; } }
         public double Hz { get; set; }
-        public double Cents { get { return 1200 * Math.Log(Hz / 440, 2) - 100 * (Midi - 69); } }
+        public double Cents { get { return Hz > 0 ? 1200 * Math.Log(Hz / 440, 2) - 100 * (Midi - 69) : 0; } }
         public double Periodicity { get; set; }
         public double LevelDb { get; set; }
+        // Channel and velocity are assigned only for a multi-track arrangement.
+        public int Channel { get; set; }
+        public int Velocity { get; set; }
+        public string Track { get { return Wav2Sid65.Midi.TrackName(Channel); } }
+        public string DisplayName
+        {
+            get
+            {
+                if (Channel != 10) return Name;
+                switch (Midi)
+                {
+                    case 36: return "Kick";
+                    case 38: return "Snare";
+                    case 42: return "Hi-Hat";
+                    default: return "Drum " + Midi;
+                }
+            }
+        }
     }
 
     public static class Pitch

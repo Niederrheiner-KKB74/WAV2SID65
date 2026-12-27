@@ -45,6 +45,12 @@ def main():
         midi = Path(tmp) / "test.mid"
         subprocess.run([CLI, stems / "bass.wav", midi], check=True)
         assert midi.read_bytes().startswith(b"MThd") and midi.stat().st_size > 40
+        multi = Path(tmp) / "all.mid"
+        subprocess.run([CLI, "--multi", path, multi], check=True)
+        data = multi.read_bytes()
+        assert data[:14] == bytes.fromhex("4D546864 00000006 0001 0005 01E0")
+        for name in (b"Gesang", b"Bass", b"Begleitung", b"Schlagzeug"):
+            assert name in data, name
 
 
 if __name__ == "__main__":

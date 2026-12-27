@@ -2,9 +2,9 @@
 
 Windows-Werkzeug für die schrittweise Übertragung von WAV-Aufnahmen in SID-Musik für den MEGA65.
 
-**Stage 1d · Basserkennung und Obertonunterdrückung** erkennt wiederholte Basstöne mit kurzen Pausen besser und berücksichtigt bei Akkorden auch den Einsatzzeitpunkt und das Stereobild. Die Änderungen sind automatisch in der Windows-Anwendung und der Kommandozeile aktiv.
+**Stage 1e** erkennt Noten und Schlagzeuganschläge aus vier getrennten WAV-Spuren. Wähle **Alle Spuren**, um Gesang, Bass, Begleitung und Schlagzeug gemeinsam als mehrspurige MIDI-Datei oder als CSV zu speichern. Einen fertigen Spurordner kannst du direkt ins Fenster ziehen. Dafür brauchst du keine KI-Installation.
 
-Für eine Basslinie empfiehlt sich die **einstimmige Analyse der getrennten Bassspur**. Nach der lokalen KI-Trennung ist dieser Modus bereits ausgewählt. Für Akkorde wähle **Übrige Instrumente** und **Mehrstimmig**. Du kannst die Spuren anhören und erkannte Noten als MIDI und CSV exportieren. Beide Analysemodi funktionieren auch ohne KI. SID-Synthese und SID-Export folgen später.
+Für die Basslinie allein wähle **Bass**, für Akkorde **Übrige Instrumente**. Auch eine einzelne WAV-Datei lässt sich wie bisher einstimmig oder mehrstimmig untersuchen. SID-Synthese und SID-Export folgen später.
 
 ## Schnellstart unter Windows
 
@@ -22,17 +22,26 @@ Die Analyse läuft lokal. Zum Ausprobieren eignet sich ein einzelner, klar gehal
 1. **KI einrichten** anklicken oder einmalig `KI-einrichten.cmd` ausführen. Die Einrichtung lädt mehrere hundert MB und prüft das Modell mit einem erzeugten 110-Hz-Ton. Das kann einige Minuten dauern.
 2. WAV-Datei öffnen, **KI-Spuren trennen** wählen und einen neuen Ordnernamen angeben. Für `Lied.wav` ist `Lied.spuren` neben der Aufnahme voreingestellt. Ein bestehender Ordner wird nicht überschrieben.
 3. Die Trennung läuft auf der CPU. Der Fortschritt wird abschnittsweise angezeigt. **Abbrechen** beendet die Verarbeitung nach dem laufenden Abschnitt. Erst nach Prüfung aller vier WAV-Dateien wird der Zielordner sichtbar.
-4. Nach Abschluss ist der Bass ausgewählt. Über die Liste kannst du zwischen Original und Einzelspuren wechseln. **Anhören** spielt die ausgewählte Aufnahme ab, **Stopp** beendet die Wiedergabe. **Spurordner** öffnet die vier WAV-Dateien im Explorer.
-5. Für jede tonale Spur lassen sich MIDI und CSV separat speichern. Mit **Mehrstimmig** kannst du die Vorauswahl wechseln. Der MIDI-Export enthält immer nur die aktuell analysierte Aufnahme.
+4. Nach der Trennung ist **Alle Spuren** ausgewählt. **MIDI speichern** exportiert die vier Instrumentengruppen zusammen. **CSV speichern** zeigt für jedes Ereignis die Spur, den Kanal und die Anschlagstärke.
+5. Über die Liste kannst du zum Original oder zu einer einzelnen Spur wechseln. **Anhören** spielt die ausgewählte WAV-Datei ab, **Stopp** beendet die Wiedergabe. In der Gesamtansicht kannst du das Original anhören, sofern du es geöffnet hast. Eine MIDI-Vorschau ist nicht eingebaut. **Spurordner** öffnet die vier Dateien im Explorer.
 
-| Auswahl | Datei | Vorauswahl |
+| Auswahl | Datei | Analyse |
 | --- | --- | --- |
 | Gesang | `vocals.wav` | einstimmig |
 | Bass | `bass.wav` | einstimmig |
-| Schlagzeug | `drums.wav` | nur WAV und Wiedergabe, keine Drum-MIDI-Erkennung |
+| Schlagzeug | `drums.wav` | einzeln zum Anhören, Anschläge im gemeinsamen Export |
 | Übrige Instrumente | `other.wav` | mehrstimmig mit bis zu sechs Tönen |
+| Alle Spuren | alle vier Dateien | gemeinsame Auswertung mit festen Modi je Instrumentengruppe |
 
-Beim erneuten Öffnen des Originals erkennt das Programm die vier Spuren im voreingestellten Ordner, wenn sie mindestens so neu sind wie das Original. Bei anderen Ordnernamen kannst du die einzelnen WAV-Dateien direkt öffnen. Windows kann manche Formate des Originals nicht direkt abspielen. Die vier Ausgaben sind Stereo-WAV mit 44,1 kHz und 16 Bit PCM.
+Beim erneuten Öffnen des Originals erkennt das Programm die vier Spuren im voreingestellten Ordner, wenn sie mindestens so neu sind wie das Original. Du kannst auch einen vollständigen Spurordner ins Fenster ziehen oder eine darin enthaltene WAV-Datei öffnen und **Alle Spuren** wählen. Die vier Dateien müssen gleichzeitig beginnen und dieselbe Länge und Abtastrate haben. Demucs erzeugt Stereo-WAV mit 44,1 kHz und 16 Bit PCM. Windows kann manche Formate des Originals nicht direkt abspielen.
+
+### Wie die Spuren zusammenspielen
+
+Das Programm sucht Tonhöhen in Gesang, Bass und Begleitung. Auf der Schlagzeugspur erkennt es Anschläge in drei Frequenzbereichen. So gelangen die Resonanzen einer isolierten Trommel nicht als zusätzliche Melodietöne ins MIDI.
+
+Bei jedem erkannten Ton vergleicht es Pegel, Phase und Stereobild der vier Spuren am Anfang, in der Mitte und am Ende des Tons. Nur leise, sehr ähnliche Kopien einer stärkeren Quelle gelten als Übersprechen. Gleichzeitige Töne derselben Höhe können auf mehreren Spuren erhalten bleiben. In der Begleitung verbindet die Analyse Unterbrechungen bis 40 ms, wenn der Ton hörbar weiterklingt und eine Stimme frei ist.
+
+Die Zuordnung zu Kick, Snare und Hi-Hat ist eine Schätzung. Andere Becken können als Hi-Hat erscheinen. Überlagerte Schläge, schnelle Wirbel und sehr kurze Ausklänge am Dateiende sind schwierig. Auch das Trennen eines echten Gleichklangs von Übersprechen ist bei ähnlichen Signalen unsicher.
 
 ### Modell und Grenzen
 
@@ -42,9 +51,20 @@ Das Modell `HDEMUCS_HIGH_MUSDB_PLUS` schätzt vier Instrumentengruppen. Gitarre,
 
 ## MIDI-Export
 
-Die Datei enthält eine gemeinsame Spur auf MIDI-Kanal 1 (Standard MIDI File Typ 0, 480 Ticks pro Viertelnote). Die Zeitbasis beträgt 120 BPM. Sie dient der Umrechnung von Sekunden in Ticks. Das Programm schätzt kein Songtempo und verschiebt die Noten auf kein Taktraster. Die erkannten Start- und Endzeiten, Pausen und die Gesamtdauer bleiben bis auf die Tick-Rundung erhalten.
+**Alle Spuren** schreibt eine Standard-MIDI-Datei vom Typ 1 mit einer Tempospur und vier benannten Instrumentenspuren. Leere Spuren bleiben erhalten. Die General-MIDI-Klänge sind Vorgaben für die Wiedergabe. Du kannst sie im Sequenzer ändern.
 
-Im mehrstimmigen Modus richtet sich die Anschlagstärke nach dem geschätzten Pegel relativ zum lautesten Ton. Einstimmig ist sie konstant 96. Jeder Ton wird als nächster MIDI-Halbton ausgegeben. Cent-Abweichungen bleiben in der CSV erhalten. Es gibt keine Pitch-Bends, Instrumentenzuordnung oder automatische Trennung nach Stimmen.
+| Spur | MIDI-Kanal | Wiedergabe |
+| --- | --- | --- |
+| Gesang | 1 | Voice Oohs |
+| Bass | 2 | Electric Bass (finger) |
+| Begleitung | 3 | Electric Piano 1 |
+| Schlagzeug | 10 | Kick (36), Snare (38), geschlossene Hi-Hat (42) |
+
+Für die drei tonalen Spuren verwendet der Export eine gemeinsame Pegelskala für die Anschlagstärke. Beim Schlagzeug richtet sich die Dynamik nach dem jeweils stärksten Schlag derselben Art. Die Schlaglängen sind als kurze MIDI-Impulse vorgegeben.
+
+**Einzelaufnahmen** bleiben beim bisherigen Typ 0 auf Kanal 1 ohne Instrumentenwahl. Mehrstimmig richtet sich die Anschlagstärke nach dem Pegel relativ zum lautesten Ton. Einstimmig ist sie konstant 96.
+
+Beide Formate verwenden 480 Ticks pro Viertelnote und 120 BPM als feste Zeitbasis. Es gibt keine Tempoerkennung und keine Quantisierung auf ein Taktraster. Start, Ende, Pausen und die Gesamtdauer bleiben bis auf die Tick-Rundung erhalten. Die Tonhöhen werden auf den nächsten Halbton gerundet. Cent-Abweichungen stehen in der CSV. Es gibt keine Pitch-Bends.
 
 ## So liest du die Tabelle
 
@@ -52,12 +72,12 @@ Im mehrstimmigen Modus richtet sich die Anschlagstärke nach dem geschätzten Pe
 | --- | --- |
 | Start, Ende, Dauer | Sekunden ab Beginn der WAV-Datei, einschließlich vorausgehender Stille |
 | Note, MIDI | Nächster gleichstufiger Halbton bei A4 = 440 Hz. C4 = 60. Das internationale B entspricht dem deutschen H. |
-| Hz | Median der geschätzten Grundfrequenzen des Tons |
+| Hz | Geschätzte Grundfrequenz des Tons |
 | Cent | Abweichung vom angezeigten Halbton. Positive Werte liegen darüber. 100 Cent ergeben einen Halbton. |
 | dBFS (mehrstimmig) | Geschätzter Spitzenpegel der erkannten Spektrallinie bezogen auf digitale Vollaussteuerung |
 | Periodizität (einstimmig) | Regelmäßigkeit des Signals. Ein hoher Wert ist keine Garantie für eine korrekte Note. |
 
-CSV verwendet UTF-8 mit BOM, Semikolon als Feldtrenner und Dezimalkomma. Die letzte Spalte enthält je nach Modus den Pegel oder die Periodizität als Zahl von 0 bis 1.
+CSV-Dateien verwenden UTF-8 mit BOM, Semikolon als Feldtrenner und Dezimalkomma. Bei Einzelaufnahmen enthält die letzte Spalte den Pegel in dBFS oder die Periodizität von 0 bis 1. **Alle Spuren** ergänzt Spur, MIDI-Kanal und Anschlagstärke (`Velocity`). Die Felder für Frequenz und Cent bleiben beim Schlagzeug leer. Die Nummer 38 ist auf Kanal 10 eine Snare, auf einem Melodiekanal ein D2.
 
 ## Eingabe und Grenzen
 
@@ -82,11 +102,17 @@ Im Projektordner in PowerShell ausführen.
 .\bin\WAV2SID65-CLI.exe --separate "D:\Audio\Lied.wav"
 .\bin\WAV2SID65-CLI.exe "D:\Audio\Lied.spuren\bass.wav" "D:\Audio\Bass.mid"
 .\bin\WAV2SID65-CLI.exe --poly "D:\Audio\Lied.spuren\other.wav" "D:\Audio\Begleitung.mid"
+.\bin\WAV2SID65-CLI.exe --multi "D:\Audio\Lied.spuren" "D:\Audio\Lied.mid"
+.\bin\WAV2SID65-CLI.exe --multi "D:\Audio\Lied.wav" "D:\Audio\Lied.csv"
 ```
 
-Die CLI bleibt ohne `--poly` einstimmig. Die Endung `.mid` oder `.midi` wählt den MIDI-Export. Sonst wird CSV geschrieben, ohne Ausgabepfad direkt auf die Standardausgabe. Statusmeldungen gehen an den Fehlerkanal. Rückgabewert 0 bedeutet Erfolg, auch bei Stille mit leerer Notenliste. 1 kennzeichnet einen Verarbeitungsfehler und 2 ungültige Argumente.
+Eine einzelne Aufnahme analysiert die CLI ohne `--poly` einstimmig. Die Endung `.mid` oder `.midi` wählt den MIDI-Export. Sonst wird CSV geschrieben, ohne Ausgabepfad direkt auf die Standardausgabe. Statusmeldungen gehen an den Fehlerkanal. Rückgabewert 0 bedeutet Erfolg, auch bei Stille mit leerer Notenliste. 1 kennzeichnet einen Verarbeitungsfehler und 2 ungültige Argumente.
 
 Mit `--separate` ist der optionale zweite Pfad der neu anzulegende Spurordner. Die CLI schreibt dessen Pfad auf die Standardausgabe und Fortschrittsmeldungen auf den Fehlerkanal. Strg+C fordert einen Abbruch an.
+
+Mit `--multi` gibst du einen vorhandenen Spurordner oder die ursprüngliche WAV-Datei mit passendem Nachbarordner `.spuren` an. Es wird keine neue Trennung gestartet. Verwende als Ausgabe `.mid`, `.midi` oder `.csv`. Ohne Ausgabepfad erscheint die gemeinsame CSV auf der Standardausgabe.
+
+Stage 1e prüft mit `.\build.cmd test` unter anderem Übersprechen, unabhängige gleich hohe Töne, kurze Aussetzer, Schlagzeugerkennung, unterschiedliche Spurlängen, CSV und die einzelnen MIDI-Ereignisse einschließlich leerer Spuren und erneuter Anschläge. Der Integrationstest `.\.ki\env\Scripts\python.exe -X utf8 tests\test_model.py` führt nach der KI-Einrichtung eine Testmischung durch Trennung und MIDI-Export.
 
 Stage 1d prüft erneut angeschlagene Basstöne, kurze Pausen, Tremolo, echte Oktavwechsel und kurze Oktavfehler. Weitere Tests kombinieren ausgeprägte Obertöne mit leisen, versetzten oder räumlich getrennten Akkordtönen. Sie laufen mit `.\build.cmd test` ohne KI oder externe Aufnahmen.
 
@@ -103,6 +129,7 @@ Der Testlauf erzeugt temporäre Prüfsignale, darunter alle 61 Halbtöne von A1 
 - `src/Wave.cs` liest WAV-Blöcke und reduziert die Abtastrate für die Analyse durch Mittelung kleiner Samplegruppen.
 - `src/Pitch.cs` schätzt die Grundfrequenz mit einer Variante des YIN-Verfahrens. Die Analyse vergleicht 24-ms-Fenster bei verschiedenen Zeitverschiebungen und verfeinert das Minimum durch quadratische Interpolation. Der Pegelfilter liegt bei −60 dBFS RMS ohne Gleichanteil. Mindestens sechs passende Frames bilden eine Note. Bei einer Lücke prüft die Analyse den Pegelverlauf in 5-ms-Schritten. Ohne erneuten Anschlag kann sie bis zu 20 ms überbrücken. Kurze Sprünge um genau eine Oktave nach oben dürfen bis zu 50 ms dauern, wenn auf beiden Seiten mindestens 30 ms derselben Tonhöhe liegen.
 - `src/PolyPitch.cs` analysiert überlappende Hann-Fenster von 180 ms mit einer 4096-Punkt-FFT. Die Erkennung prüft auch leise Grundtöne unter kräftigen geraden und ungeraden Teiltönen. Sie verfolgt die spektralen Maxima zeitlich, bevor sie bis zu sechs Stimmen auswählt. Bei ähnlich starken Kandidaten haben bereits klingende Töne einen kleinen Vorrang.
+- `src/Arrangement.cs` verbindet die vier Einzelanalysen, prüft Übersprechen und exportiert die gemeinsame Tabelle. `src/Drums.cs` wertet Pegelanstieg und Abklingen in drei Frequenzbändern in Schritten von 5 ms aus.
 - `src/Analysis.cs` stellt die gemeinsame Notenliste und den CSV-Export bereit. `src/Midi.cs` schreibt Standard-MIDI-Dateien. `src/Window.cs` und `src/Cli.cs` greifen auf dieselbe Analyse zu.
 - `tests/Tests.cs` enthält die automatisierten Prüfungen.
 

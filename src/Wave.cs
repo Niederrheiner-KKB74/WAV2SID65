@@ -13,6 +13,19 @@ namespace Wav2Sid65
         public float[] Samples;
         public float[] Side;
         public string ChannelMode;
+        bool preferSide;
+
+        // Share the stronger signal with the monophonic detector. Keep both
+        // channels available to compare stereo information across stems.
+        internal Wave Mono()
+        {
+            if (Side == null) return this;
+            var mono = (Wave)MemberwiseClone();
+            if (preferSide) mono.Samples = Side;
+            mono.Side = null;
+            mono.ChannelMode = preferSide ? "Stereo (Differenz)" : "Stereo (Summe)";
+            return mono;
+        }
 
         public static Wave Load(string path, bool keepStereo = false)
         {
@@ -148,6 +161,7 @@ namespace Wav2Sid65
             ChannelMode = Channels == 1 ? "Mono" : "Stereo (Summe)";
             if (keepStereo && side != null)
             {
+                preferSide = sidePower > midPower;
                 if (sidePower > 0) Side = side;
                 ChannelMode = "Stereo";
             }

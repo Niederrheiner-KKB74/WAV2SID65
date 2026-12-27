@@ -360,6 +360,224 @@ static class Tests
         Check(dense.FindAll(n => n.Start < 0.3 && n.End > 0.3).Count == 6, "Voice limit");
     }
 
+    // Each expected event is an absolute tick, a MIDI key and a velocity (0 = release).
+    static void CheckMultiTrack(BinaryReader r, int endTick, string name, int channel, int program,
+                                params int[] events)
+    {
+        Check(Encoding.ASCII.GetString(r.ReadBytes(4)) == "MTrk", "Type 1 track header");
+        int length = 0;
+        for (int i = 0; i < 4; i++) length = length*256 + r.ReadByte();
+        long end = r.BaseStream.Position + length;
+        if (name == null)
+            Check(BitConverter.ToString(r.ReadBytes(7)) == "00-FF-51-03-07-A1-20", "Tempo track");
+        else
+        {
+            Check(BitConverter.ToString(r.ReadBytes(3)) == "00-FF-03" &&
+                Encoding.ASCII.GetString(r.ReadBytes(ReadDelta(r))) == name, "Track name " + name);
+            if (program >= 0)
+                Check(ReadDelta(r) == 0 && r.ReadByte() == 0xc0 + channel-1 && r.ReadByte() == program,
+                    "GM program " + name);
+        }
+        int tick = 0;
+        for (int i = 0; i < events.Length; i += 3)
+        {
+            tick += ReadDelta(r);
+            int status = (events[i+2] == 0 ? 0x80 : 0x90) + channel-1;
+            Check(tick == events[i] && r.ReadByte() == status && r.ReadByte() == events[i+1] &&
+                r.ReadByte() == events[i+2], "Event " + (i/3) + " in " + name);
+        }
+        Check(tick + ReadDelta(r) == endTick && BitConverter.ToString(r.ReadBytes(3)) == "FF-2F-00",
+            "Track duration " + name);
+        Check(r.BaseStream.Position == end, "Track size " + name);
+    }
+
+    static void MultiMidi()
+    {
+        // Unsorted input, sustained chord, two retriggers and a sub-tick final hit.
+        var notes = new[] {
+            new Note { Channel=10, Midi=42, Start=19.9999, End=20, Velocity=58 },
+            new Note { Channel=2, Midi=36, Start=0.25, End=0.5, Velocity=88 },
+            new Note { Channel=3, Midi=67, Start=0.1, End=0.7, Velocity=69 },
+            new Note { Channel=1, Midi=60, Start=0.103, End=0.333, Velocity=1 },
+            new Note { Channel=10, Midi=36, Start=18, End=18.05, Velocity=127 },
+            new Note { Channel=3, Midi=60, Start=0.1, End=0.6, Velocity=77 },
+            new Note { Channel=2, Midi=36, Start=0, End=0.25, Velocity=112 },
+            new Note { Channel=10, Midi=36, Start=18.05, End=18.09, Velocity=60 }
+        };
+        foreach (bool empty in new[] { false, true })
+        using (var stream = new MemoryStream())
+        {
+            Midi.WriteMulti(stream, empty ? new Note[0] : notes, 20);
+            Check(stream.Position == stream.Length, "Type 1 stream position");
+            stream.Position = 0;
+            using (var r = new BinaryReader(stream))
+            {
+                Check(BitConverter.ToString(r.ReadBytes(14)) ==
+                    "4D-54-68-64-00-00-00-06-00-01-00-05-01-E0", "Type 1, five tracks, 480 PPQ");
+                CheckMultiTrack(r, 19200, null, 0, -1);
+                CheckMultiTrack(r, 19200, "Gesang", 1, 53, empty ? new int[0] :
+                    new[] { 99,60,1, 320,60,0 });
+                CheckMultiTrack(r, 19200, "Bass", 2, 33, empty ? new int[0] :
+                    new[] { 0,36,112, 240,36,0, 240,36,88, 480,36,0 });
+                CheckMultiTrack(r, 19200, "Begleitung", 3, 4, empty ? new int[0] :
+                    new[] { 96,60,77, 96,67,69, 576,60,0, 672,67,0 });
+                CheckMultiTrack(r, 19200, "Schlagzeug", 10, -1, empty ? new int[0] :
+                    new[] { 17280,36,127, 17328,36,0, 17328,36,60, 17366,36,0, 19199,42,58, 19200,42,0 });
+                Check(stream.Position == stream.Length, "No extra tracks");
+            }
+        }
+
+        // Type 0 retains its original channel, velocities, tempo and byte layout.
+        var single = new Note { Channel=10, Midi=60, Velocity=127, Start=0.1, End=0.2 };
+        foreach (bool poly in new[] { false, true })
+        using (var stream = new MemoryStream())
+        {
+            Midi.Write(stream, new[] { single }, 0.3, poly);
+            Check(BitConverter.ToString(stream.ToArray()) ==
+                "4D-54-68-64-00-00-00-06-00-00-00-01-01-E0-4D-54-72-6B-00-00-00-13-" +
+                "00-FF-51-03-07-A1-20-60-90-3C-" + (poly ? "68" : "60") + "-60-80-3C-00-60-FF-2F-00",
+                "Type 0 bytes");
+        }
+
+        foreach (Note invalid in new[] {
+            new Note { Channel=4, Midi=60, End=1, Velocity=96 },
+            new Note { Channel=1, Midi=128, End=1, Velocity=96 },
+            new Note { Channel=3, Midi=60, End=1, Velocity=0 },
+            new Note { Channel=2, Midi=60, End=1, Velocity=128 },
+            new Note { Channel=10, Midi=36, End=double.NaN, Velocity=78 }
+        })
+        using (var stream = new MemoryStream())
+        {
+            try { Midi.WriteMulti(stream, new[] { notes[1], invalid }, 1); throw new Exception("Invalid MIDI accepted"); }
+            catch (ArgumentException) { Check(stream.Length == 0, "Invalid events must not produce partial MIDI"); }
+        }
+    }
+
+    static void DrumDetection()
+    {
+        foreach (int rate in new[] { 8000, 44100, 48000 })
+        {
+            foreach (double hz in new[] { 0.0, 50.0, 110.0, 440.0, 3300.0 })
+            {
+                Make(t => hz == 0 ? 0 : 0.05 + Tone(t, hz), rate: rate);
+                Check(Drums.Detect(Wave.Load(path, true)).Count == 0, "Held tone as drum " + hz);
+            }
+            // Alternating low bursts, noisy snare body and a short treble burst.
+            // Opposite stereo channels exercise the side signal in isolation.
+            var noise = new Random(753);
+            Make(t => {
+                if (t < 0.18) return Tone(t, 76)*Math.Exp(-22*t);
+                if (t < 0.36) return 0.4*Tone(t, 76)*Math.Exp(-22*(t-0.18));
+                if (t < 0.60) return (0.45*Tone(t, 920) + 0.6*(noise.NextDouble()-0.5))*
+                    Math.Exp(-34*(t-0.36));
+                return Tone(t, 3400)*Math.Exp(-44*(t-0.60));
+            }, seconds: 0.8, rate: rate, stereo: -1);
+            var hits = Drums.Detect(Wave.Load(path, true));
+            Check(hits.Count == 4, "Drum count at " + rate + " Hz, got " + hits.Count);
+            int[] keys = { 36, 36, 38, 42 };
+            double[] starts = { 0, 0.18, 0.36, 0.60 };
+            for (int i = 0; i < hits.Count; i++)
+            {
+                var hit = hits[i];
+                Check(hit.Channel == 10 && hit.Midi == keys[i] && Math.Abs(hit.Start-starts[i]) <= 0.02,
+                    "Drum class or onset " + i);
+                Check(hit.Velocity >= 1 && hit.Velocity <= 127 && hit.Duration > 0 && hit.End <= 0.8,
+                    "Drum dynamics or duration");
+            }
+            Check(hits[0].Velocity > hits[1].Velocity, "Kick dynamics");
+            Make(t => t < 0.56 ? 0 : Tone(t, 3400)*Math.Exp(-80*(t-0.56)), rate: rate);
+            hits = Drums.Detect(Wave.Load(path, true));
+            Check(hits.Count == 1 && hits[0].Midi == 42 && hits[0].End <= 0.6, "Late hi-hat");
+            Make(t => t < 0.56 ? 0 : Tone(t, 3400), rate: rate);
+            Check(Drums.Detect(Wave.Load(path, true)).Count == 0, "Held tone at the end");
+        }
+    }
+
+    static void Stem(string dir, string name, Func<double,double> signal, int rate = 44100,
+                     double seconds = 0.6, int stereo = 0)
+    {
+        Make(signal, seconds: seconds, rate: rate, stereo: stereo);
+        File.Copy(path, Path.Combine(dir, name + ".wav"), true);
+    }
+
+    static void MultiAnalysis()
+    {
+        string original = path + ".wav", dir = Separation.DefaultTarget(original);
+        Directory.CreateDirectory(dir);
+        string csv = Path.Combine(dir, "all.csv"), midi = Path.Combine(dir, "all.mid");
+        try
+        {
+            Make(t => 0);
+            File.Copy(path, original);
+            try { new Arrangement(dir); throw new Exception("Missing stems accepted"); }
+            catch (FileNotFoundException) { checks++; }
+            foreach (string name in Separation.Names) Stem(dir, name, t => 0);
+            var a = new Arrangement(dir);
+            Check(a.Notes.Count == 0 && a.Duration == 0.6, "Silent arrangement");
+            Check(Arrangement.Resolve(original) == dir && Arrangement.Resolve(dir) == dir, "Lookup");
+            File.SetLastWriteTimeUtc(original, DateTime.UtcNow.AddMinutes(2));
+            try { Arrangement.Resolve(original); throw new Exception("Stale stems accepted"); }
+            catch (InvalidDataException) { checks++; }
+            Stem(dir, "bass", t => 0, 48000);
+            try { new Arrangement(dir); throw new Exception("Different rates accepted"); }
+            catch (InvalidDataException) { checks++; }
+            Stem(dir, "bass", t => 0, seconds: 0.59);
+            try { new Arrangement(dir); throw new Exception("Different lengths accepted"); }
+            catch (InvalidDataException) { checks++; }
+
+            // Both a quiet bass copy and inverted ringing from the drum stem.
+            Stem(dir, "bass", t => Tone(t, 110));
+            Stem(dir, "other", t => 0.1*Tone(t, 110));
+            Stem(dir, "drums", t => Tone(t, 185));
+            Stem(dir, "vocals", t => -0.2*Tone(t, 185));
+            a = new Arrangement(dir);
+            Check(a.Removed == 2 && a.Notes.Count == 1 && a.Notes[0].Channel == 2 &&
+                  a.Notes[0].Midi == 45, "Coherent leaks");
+            // Same pitch, different phase or spatial position: keep both.
+            Stem(dir, "vocals", t => 0.1*Tone(t+0.25/110, 110));
+            Stem(dir, "drums", t => Tone(t, 72)*Math.Exp(-22*t));
+            Stem(dir, "other", t => 0.1*Tone(t, 110), stereo: -1);
+            a = new Arrangement(dir);
+            Check(a.Removed == 0 && a.Notes.Count == 4, "Independent unisons");
+            foreach (int channel in new[] { 1, 2, 3, 10 })
+                Check(a.Notes.Exists(n => n.Channel == channel && n.Midi == (channel == 10 ? 36 : 45)
+                    && n.Velocity >= 1 && n.Velocity <= 127), "Part " + channel);
+            Check(a.Notes.Find(n => n.Channel == 2).Velocity > a.Notes.Find(n => n.Channel == 1).Velocity,
+                "Relative dynamics");
+            a.Save(csv);
+            string[] rows = File.ReadAllLines(csv);
+            Check(rows.Length == 5 && rows[0].Contains(";Spur;Kanal;") &&
+                Array.Exists(rows, x => x.Contains(";Schlagzeug;10;Kick;36;") && x.EndsWith(";;")) &&
+                Array.Exists(rows, x => x.Contains(";Bass;2;A2;45;") && x.Contains("110,")), "Combined CSV");
+            a.Save(midi);
+            Check(File.ReadAllBytes(midi)[9] == 1, "Combined MIDI");
+            try { a.Save(midi); throw new Exception("Overwrote MIDI"); }
+            catch (IOException) { checks++; }
+            try { a.Save(original); throw new Exception("Invalid extension accepted"); }
+            catch (ArgumentException) { checks++; }
+        }
+        finally
+        {
+            File.Delete(original);
+            File.Delete(csv);
+            File.Delete(midi);
+            foreach (string name in Separation.Names) File.Delete(Path.Combine(dir, name + ".wav"));
+            Directory.Delete(dir);
+        }
+
+        foreach (bool pause in new[] { true, false })
+        {
+            Make(t => pause && t >= 0.22 && t < 0.26 ? 0 : Tone(t, 440));
+            var notes = new System.Collections.Generic.List<Note> {
+                new Note { Midi=69, Hz=440, Start=0, End=0.22 },
+                new Note { Midi=69, Hz=440, Start=0.26, End=0.58 }
+            };
+            int joined = Arrangement.JoinSustains(Wave.Load(path), notes);
+            Check(pause ? joined == 0 && notes.Count == 2 :
+                  joined == 1 && notes.Count == 1 && notes[0].End == 0.58, "Gap and sustain");
+        }
+    }
+
     static void Run()
     {
         foreach (int rate in new[] {8000, 11025, 16000, 22050, 44100, 48000, 96000, 192000})
@@ -429,6 +647,9 @@ static class Tests
         Stage1c();
         BassSegmentation();
         HarmonicSeparation();
+        DrumDetection();
+        MultiMidi();
+        MultiAnalysis();
     }
 
     static int Main()
