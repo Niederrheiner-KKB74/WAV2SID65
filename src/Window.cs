@@ -56,7 +56,7 @@ namespace Wav2Sid65
 
         Window()
         {
-            Text = "WAV2SID65  ·  Stage 1c";
+            Text = "WAV2SID65  ·  Stage 1d";
             AutoScaleMode = AutoScaleMode.Dpi;
             Font = new Font("Segoe UI", 10);
             ForeColor = Ink;
@@ -308,7 +308,7 @@ namespace Wav2Sid65
             grid.DataSource = null;
             result = null;
             source = path;
-            Text = "WAV2SID65  ·  Stage 1c  ·  " + Path.GetFileName(path);
+            Text = "WAV2SID65  ·  Stage 1d  ·  " + Path.GetFileName(path);
             summary.Text = "Tonhöhen werden analysiert ...";
             UseWaitCursor = true;
             try

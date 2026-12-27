@@ -107,11 +107,63 @@ namespace Wav2Sid65
                 center = Math.Max(margin, Math.Min(wave.Samples.Length - margin, center));
                 frames[i] = Estimate(wave.Samples, center, rate, width, diff);
             }
-            return Segment(frames, wave.Seconds);
+            return Segment(frames, wave);
         }
 
-        static List<Note> Segment(Frame[] frames, double duration)
+        // AC power, measured only around a gap where the same key returns.
+        // Subtracting the mean keeps a small DC offset from hiding a pause.
+        static double Power(Wave wave, double from, double to)
         {
+            double step = Hop * wave.AnalysisRate;
+            int first = Math.Max(0, (int)Math.Round(from * step));
+            int last = Math.Min(wave.Samples.Length, (int)Math.Round(to * step));
+            int count = last - first;
+            if (count <= 0) return 0;
+            double sum = 0, power = 0;
+            for (int i = first; i < last; i++)
+            {
+                double x = wave.Samples[i];
+                sum += x;
+                power += x * x;
+            }
+            return Math.Max(0, (power - sum * sum / count) / count);
+        }
+
+        static bool NewAttack(Wave wave, int end, int next)
+        {
+            // Check half-hop offsets to catch pauses between grid points.
+            for (double t = end; t <= next + 1; t += 0.5)
+            {
+                double after = Power(wave, t, t+3);
+                // Look for a 15 ms core of silence, 20 dB below both tones.
+                double pause = Math.Max(1e-8, Power(wave, t-1.5, t));
+                if (after >= 100 * pause && Power(wave, t-4.5, t-1.5) >= 100 * pause)
+                    return true;
+                // A decaying note can be struck again before it goes silent.
+                // Require both a 6 dB decay and a 12 dB rebound.
+                double valley = Math.Max(1e-8, Power(wave, t-3, t));
+                if (after >= 16 * valley && Power(wave, t-10, t-5) >= 4 * valley)
+                    return true;
+            }
+            return false;
+        }
+
+        // A dominant second harmonic can briefly win over the fundamental.
+        // Require 30 ms of the same stable pitch on both sides of the octave.
+        static bool ShortOctave(Frame[] frames, int end, int next, int key)
+        {
+            const int flank = 3;
+            if (end < flank || next + flank > frames.Length) return false;
+            for (int j = 0; j < flank; j++)
+                if (frames[end-1-j].Key != key || frames[next+j].Key != key) return false;
+            for (int j = end; j < next; j++)
+                if (frames[j].Key != key + 12) return false;
+            return true;
+        }
+
+        static List<Note> Segment(Frame[] frames, Wave wave)
+        {
+            double duration = wave.Seconds;
             var notes = new List<Note>();
             var frequencies = new List<double>();
             for (int start = 0; start < frames.Length;)
@@ -121,10 +173,12 @@ namespace Wav2Sid65
                 frequencies.Clear();
                 double quality = 0;
                 int end = start;
-                // Bridge brief dropouts or outliers only when the same note resumes.
-                for (int j = start; j < frames.Length && j - end <= MaxGap; j++)
+                // Never bridge an excursion long enough to form its own note.
+                for (int j = start; j < frames.Length && j - end < MinimumFrames; j++)
                 {
                     if (frames[j].Key != key) continue;
+                    if (j - end > MaxGap && !ShortOctave(frames, end, j, key)) break;
+                    if (j > end && NewAttack(wave, end, j)) break;
                     end = j + 1;
                     frequencies.Add(frames[j].Hz);
                     quality += frames[j].Quality;

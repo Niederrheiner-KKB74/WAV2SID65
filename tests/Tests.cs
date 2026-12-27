@@ -253,6 +253,113 @@ static class Tests
         }
     }
 
+    static void BassSegmentation()
+    {
+        foreach (int rate in new[] { 8000, 44100, 48000 })
+        {
+            foreach (double offset in new[] { 0.0, 0.003, 0.005 })
+            {
+                double onset = 0.3 + offset;
+                // Two quiet G2 notes, 20 ms apart, with a DC offset.
+                Make(t => 0.03 + (t < onset-0.02 || t >= onset ? 0.07*Tone(t,98) : 0), rate: rate);
+                var notes = new Analysis(path).Notes;
+                Check(notes.Count == 2 && notes[0].Midi == 43 && notes[1].Midi == 43,
+                    "Repeated bass at " + rate + " Hz, offset " + offset);
+                Check(notes[0].End < notes[1].Start && Math.Abs(notes[1].Start-onset) < 0.025,
+                    "Short pause timing");
+
+                // Pluck the string again as it decays, without a silent sample block.
+                Make(t => Tone(t,110) * Math.Exp(-12 * (t < onset ? t : t-onset)), rate: rate);
+                notes = new Analysis(path).Notes;
+                Check(notes.Count == 2 && notes[0].Midi == 45 && notes[1].Midi == 45 &&
+                    Math.Abs(notes[1].Start-onset) < 0.025, "Bass reattack");
+            }
+
+            // The second harmonic briefly dominates, but neither pitch nor attack changes.
+            Make(t => 0.6*Tone(t,196) + (t > 0.26 && t < 0.31 ? 0.06 : 0.4)*Tone(t,98), rate: rate);
+            Single(98);
+            Make(t => (0.55 + 0.45*Math.Cos(2*Math.PI*5*t))*Tone(t+0.005,55), rate: rate);
+            Single(55);
+
+            // A sustained octave change must remain three separate notes.
+            Make(t => Tone(t + Math.Min(0.2, Math.Max(0, t-0.2)),110), rate: rate);
+            var octave = new Analysis(path).Notes;
+            Check(octave.Count == 3 && octave[0].Midi == 45 && octave[1].Midi == 57 &&
+                octave[2].Midi == 45 && octave[1].Duration >= 0.15, "Real bass octave");
+        }
+    }
+
+    static void HarmonicSeparation()
+    {
+        foreach (int rate in new[] { 8000, 44100, 48000, 96000 })
+        {
+            foreach (int key in new[] { 34, 43, 50, 57 })
+            {
+                double hz = 440 * Math.Pow(2, (key - 69) / 12.0);
+                // Fundamental up to 16.5 dB below the strongest partial.
+                Make(t => Math.Exp(-1.5*t) * (0.15*Tone(t,hz) + 0.55*Tone(t,2*hz) +
+                    Tone(t,3*hz) + 0.45*Tone(t,4*hz)) / 3, rate: rate);
+                ExpectKeys(new Analysis(path, true), key);
+                Make(t => (0.33*Tone(t,hz) + Tone(t,2*hz) + 0.44*Tone(t,3*hz) +
+                    0.31*Tone(t,4*hz)) / 3, rate: rate);
+                ExpectKeys(new Analysis(path, true), key);
+            }
+
+            // Balanced, independent notes at nearly the same frequency ratios.
+            Make(t => (Key(t,43)+Key(t,55)+Key(t,62)+Key(t,67))/4, rate: rate);
+            ExpectKeys(new Analysis(path, true), 43,55,62,67);
+            Make(t => Key(t,43), rate: rate, stereo: 1, right: t => 0.4*Key(t,55));
+            ExpectKeys(new Analysis(path, true), 43,55);
+            Make(t => 0.5*Key(t,43) + 0.2*Key(t,55), rate: rate, stereo: 1,
+                right: t => 0.5*Key(t,43) - 0.2*Key(t,55));
+            ExpectKeys(new Analysis(path, true), 43,55);
+        }
+
+        // A quiet octave should survive in either order of attack.
+        foreach (bool highFirst in new[] { true, false })
+        {
+            Make(t => (highFirst || t >= 0.3 ? 0.4*Key(t,55) : 0) +
+                (!highFirst || t >= 0.3 ? Key(t,43) : 0), seconds: 0.9);
+            var pair = new Analysis(path, true).Notes;
+            Check(pair.Count == 2 && pair[0].Midi == (highFirst ? 55 : 43) &&
+                pair[1].Midi == (highFirst ? 43 : 55), "Independent octave");
+            Check(pair[0].Start < 0.04 && Math.Abs(pair[1].Start-0.3) < 0.04 &&
+                pair[0].End > 0.86 && pair[1].End > 0.86, "Independent octave timing");
+        }
+
+        // A note on the opposite channel must not turn a played octave into a series.
+        Make(t => (0.6*Key(t,43)+Key(t,55))/2, stereo: 1, right: t => Key(t,62)/2);
+        ExpectKeys(new Analysis(path, true), 43,55,62);
+
+        // The same coincidence partway through a held octave must not split it.
+        Make(t => (0.6*Key(t,43)+Key(t,55)+(t >= 0.4 && t < 0.6 ? Key(t,62) : 0))/3,
+            seconds: 1);
+        var held = new Analysis(path, true).Notes;
+        Check(held.Count == 3 && held.Exists(n => n.Midi == 55 && n.Start < 0.04 && n.End > 0.96)
+            && held.Exists(n => n.Midi == 62 && Math.Abs(n.Start-0.4) < 0.04 &&
+                Math.Abs(n.End-0.6) < 0.04), "Held octave interrupted by later fifth");
+
+        // A separate stereo voice enters and leaves a fundamental's second partial.
+        Func<double, double> bass = t => (0.15*Tone(t,98) + 0.7*Tone(t,196) + Tone(t,294))/3;
+        Make(bass, seconds: 1, stereo: 1, right: t =>
+            bass(t) + (t >= 0.25 && t < 0.75 ? 0.5*Tone(t,196) : 0));
+        var compound = new Analysis(path, true);
+        Note upper = compound.Notes.Find(n => n.Midi == 55);
+        Check(compound.Notes.Count == 2 && compound.Notes[0].Midi == 43 && upper != null &&
+            Math.Abs(upper.Start-0.25) < 0.06 && Math.Abs(upper.End-0.75) < 0.06,
+            "Octave superimposed on a partial");
+        using (var buffer = new MemoryStream())
+        {
+            Midi.Write(buffer, compound.Notes, compound.Duration, true);
+            CheckMidi(buffer.ToArray(), compound);
+        }
+
+        Make(t => (Key(t,48)+Key(t,52)+Key(t,55)+Key(t,58)+Key(t,62)+
+            Key(t,65)+Key(t,69))/7);
+        var dense = new Analysis(path, true).Notes;
+        Check(dense.FindAll(n => n.Start < 0.3 && n.End > 0.3).Count == 6, "Voice limit");
+    }
+
     static void Run()
     {
         foreach (int rate in new[] {8000, 11025, 16000, 22050, 44100, 48000, 96000, 192000})
@@ -320,6 +427,8 @@ static class Tests
         Make(t => 0, rate: 4000); Reject();
         Stage1b();
         Stage1c();
+        BassSegmentation();
+        HarmonicSeparation();
     }
 
     static int Main()

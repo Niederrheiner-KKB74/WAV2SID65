@@ -2,7 +2,9 @@
 
 Windows-Werkzeug für die schrittweise Übertragung von WAV-Aufnahmen in SID-Musik für den MEGA65.
 
-**Stage 1c · KI-gestützte Instrumententrennung** zerlegt eine WAV-Aufnahme lokal in Gesang, Bass, Schlagzeug und übrige Instrumente. Du kannst die Spuren anhören, einzeln analysieren und die erkannten Noten als MIDI und CSV exportieren. Die ein- und mehrstimmigen Modi aus Stage 1a und 1b funktionieren weiter ohne KI. SID-Synthese und SID-Export folgen später.
+**Stage 1d · Basserkennung und Obertonunterdrückung** erkennt wiederholte Basstöne mit kurzen Pausen besser und berücksichtigt bei Akkorden auch den Einsatzzeitpunkt und das Stereobild. Die Änderungen sind automatisch in der Windows-Anwendung und der Kommandozeile aktiv.
+
+Für eine Basslinie empfiehlt sich die **einstimmige Analyse der getrennten Bassspur**. Nach der lokalen KI-Trennung ist dieser Modus bereits ausgewählt. Für Akkorde wähle **Übrige Instrumente** und **Mehrstimmig**. Du kannst die Spuren anhören und erkannte Noten als MIDI und CSV exportieren. Beide Analysemodi funktionieren auch ohne KI. SID-Synthese und SID-Export folgen später.
 
 ## Schnellstart unter Windows
 
@@ -62,8 +64,9 @@ CSV verwendet UTF-8 mit BOM, Semikolon als Feldtrenner und Dezimalkomma. Die let
 - RIFF/WAVE, PCM mit 8, 16, 24 oder 32 Bit oder IEEE Float32, auch WAVE_FORMAT_EXTENSIBLE mit diesen Unterformaten. Ein Datenblock, 8 bis 192 kHz, maximal 30 Minuten.
 - Mono oder Stereo. Die mehrstimmige Analyse wertet Summe und Differenz beider Kanäle gemeinsam aus. Die einstimmige Analyse wählt das energiereichere Signal.
 - Zielbereich A1 bis A6 (55 bis 1.760 Hz). Mehrstimmig eignen sich klare Akkorde und getrennt einsetzende Töne. Einstimmig eignet sich für eine einzelne Melodie, Pfeifen oder eine Gesangsstimme.
-- Die mehrstimmige Erkennung unterscheidet Obertöne und gespielte Noten anhand ihrer Frequenz und Stärke. Eine leise höhere Oktave kann als Oberton entfallen. Sehr nahe Basstöne können zu einem Ton verschmelzen. Bei fertigen Mischungen sind zusätzliche oder fehlende Noten zu erwarten.
-- Starke Obertöne, Hall, sehr leise Signale, weite Tonhöhenbewegungen und perkussive Klänge können die Erkennung stören. Wiederholungen ohne erkennbare Lücke können zusammenfallen.
+- Mehrstimmig berücksichtigt die Erkennung neben Frequenz und Pegel auch das Zusammenspiel mehrerer Teiltöne. Ein eigener Einsatz oder eine deutlich andere Position im Stereobild spricht für eine eigenständige Stimme. Gleichzeitig gespielte Oktaven aus derselben Richtung können dennoch mit Obertönen verwechselt werden. Sehr nahe Basstöne können zu einem Ton verschmelzen.
+- Bei einstimmigen Wiederholungen prüft das Programm kurze Aussetzer auf eine Pause oder einen erneuten Anschlag. Bleibt die Tonhöhe durchgängig stabil, können sehr kurze Pausen weiterhin unentdeckt bleiben. Hall, sehr leise Signale und schnelle Tonhöhenwechsel erschweren die Analyse.
+- Im Gesamtmix können Schlagzeugresonanzen als tiefe Töne erscheinen. Die getrennten Spuren helfen beim Gegenhören. Die Anzahl der exportierten Noten allein sagt wenig über die Qualität der Erkennung aus.
 - Zeitraster und Mindestdauer betragen mehrstimmig 20 und 100 ms, einstimmig 10 und 60 ms. Insbesondere weiche Einsätze und ausklingende Töne können zeitlich abweichen.
 
 ## Kommandozeile und Tests
@@ -85,6 +88,8 @@ Die CLI bleibt ohne `--poly` einstimmig. Die Endung `.mid` oder `.midi` wählt d
 
 Mit `--separate` ist der optionale zweite Pfad der neu anzulegende Spurordner. Die CLI schreibt dessen Pfad auf die Standardausgabe und Fortschrittsmeldungen auf den Fehlerkanal. Strg+C fordert einen Abbruch an.
 
+Stage 1d prüft erneut angeschlagene Basstöne, kurze Pausen, Tremolo, echte Oktavwechsel und kurze Oktavfehler. Weitere Tests kombinieren ausgeprägte Obertöne mit leisen, versetzten oder räumlich getrennten Akkordtönen. Sie laufen mit `.\build.cmd test` ohne KI oder externe Aufnahmen.
+
 Stage 1c ergänzt Prüfungen der Spurausgabe und Fehlerbehandlung. Nach der Einrichtung kannst du die Tests der Überblendungen mit `.\.ki\env\Scripts\python.exe tests\test_separation.py` und den Modelltest mit `.\.ki\env\Scripts\python.exe -I -X utf8 ai\separate.py --check` wiederholen.
 
 Stage 1b prüft unter anderem Dreiklänge bei acht Abtastraten, sechs gleichzeitige Töne, leise Akkordtöne, Überlappungen, erneute Anschläge und die Struktur und Zeitpositionen der exportierten MIDI-Ereignisse.
@@ -96,8 +101,8 @@ Der Testlauf erzeugt temporäre Prüfsignale, darunter alle 61 Halbtöne von A1 
 - `src/Separation.cs` startet und überwacht den lokalen Python-Prozess und prüft die vier Ausgabedateien. `ai/separate.py` liest die ursprünglichen Audiodaten, resampelt fortlaufend auf 44,1 kHz und verarbeitet acht Sekunden pro Modellaufruf mit einer Sekunde Überblendung.
 
 - `src/Wave.cs` liest WAV-Blöcke und reduziert die Abtastrate für die Analyse durch Mittelung kleiner Samplegruppen.
-- `src/Pitch.cs` schätzt die Grundfrequenz mit einer Variante des YIN-Verfahrens. Die Analyse vergleicht 24-ms-Fenster bei verschiedenen Zeitverschiebungen und verfeinert das Minimum durch quadratische Interpolation. Der Pegelfilter liegt bei −60 dBFS RMS ohne Gleichanteil. Mindestens sechs passende Frames bilden eine Note. Bis zu zwei abweichende Frames werden überbrückt, wenn dieselbe Tonhöhe zurückkehrt.
-- `src/PolyPitch.cs` analysiert überlappende Hann-Fenster von 180 ms mit einer 4096-Punkt-FFT. Es interpoliert spektrale Maxima, filtert schwächere Obertöne und verfolgt die verbleibenden Tonhöhen unabhängig voneinander.
+- `src/Pitch.cs` schätzt die Grundfrequenz mit einer Variante des YIN-Verfahrens. Die Analyse vergleicht 24-ms-Fenster bei verschiedenen Zeitverschiebungen und verfeinert das Minimum durch quadratische Interpolation. Der Pegelfilter liegt bei −60 dBFS RMS ohne Gleichanteil. Mindestens sechs passende Frames bilden eine Note. Bei einer Lücke prüft die Analyse den Pegelverlauf in 5-ms-Schritten. Ohne erneuten Anschlag kann sie bis zu 20 ms überbrücken. Kurze Sprünge um genau eine Oktave nach oben dürfen bis zu 50 ms dauern, wenn auf beiden Seiten mindestens 30 ms derselben Tonhöhe liegen.
+- `src/PolyPitch.cs` analysiert überlappende Hann-Fenster von 180 ms mit einer 4096-Punkt-FFT. Die Erkennung prüft auch leise Grundtöne unter kräftigen geraden und ungeraden Teiltönen. Sie verfolgt die spektralen Maxima zeitlich, bevor sie bis zu sechs Stimmen auswählt. Bei ähnlich starken Kandidaten haben bereits klingende Töne einen kleinen Vorrang.
 - `src/Analysis.cs` stellt die gemeinsame Notenliste und den CSV-Export bereit. `src/Midi.cs` schreibt Standard-MIDI-Dateien. `src/Window.cs` und `src/Cli.cs` greifen auf dieselbe Analyse zu.
 - `tests/Tests.cs` enthält die automatisierten Prüfungen.
 
