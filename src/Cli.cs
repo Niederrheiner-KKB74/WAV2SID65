@@ -28,7 +28,8 @@ namespace Wav2Sid65
                 }
             }
             bool poly = args.Length > 0 && args[0] == "--poly";
-            bool multi = args.Length > 0 && args[0] == "--multi";
+            bool raw = args.Length > 0 && args[0] == "--multi-raw";
+            bool multi = raw || (args.Length > 0 && args[0] == "--multi");
             int first = poly || multi ? 1 : 0;
             bool help = args.Length == 1 && (args[0] == "--help" || args[0] == "/?");
             if (help || args.Length <= first || args.Length > first+2 || args[first].StartsWith("--"))
@@ -36,14 +37,17 @@ namespace Wav2Sid65
                 Console.Error.WriteLine("WAV2SID65-CLI.exe [--poly] Aufnahme.wav [NeueDatei.mid|NeueDatei.csv]");
                 Console.Error.WriteLine("WAV2SID65-CLI.exe --separate Aufnahme.wav [NeuerSpurordner]");
                 Console.Error.WriteLine("WAV2SID65-CLI.exe --multi Spurordner|Aufnahme.wav [NeueDatei.mid|NeueDatei.csv]");
+                Console.Error.WriteLine("WAV2SID65-CLI.exe --multi-raw Spurordner|Aufnahme.wav [NeueDatei.mid|NeueDatei.csv]");
+                Console.Error.WriteLine("--multi bereinigt die Begleitung. --multi-raw behält die Begleitung aus Stage 1e bei.");
                 return help ? 0 : 2;
             }
             try
             {
                 if (multi)
                 {
-                    var arrangement = new Arrangement(Arrangement.Resolve(args[first]));
+                    var arrangement = new Arrangement(Arrangement.Resolve(args[first]), !raw);
                     Console.Error.WriteLine(arrangement.Summary);
+                    if (!raw) Console.Error.WriteLine(arrangement.CleanupSummary);
                     if (args.Length == first+2) arrangement.Save(args[first+1]);
                     else arrangement.WriteCsv(Console.Out);
                     return 0;

@@ -1,4 +1,5 @@
 """Windows integration check with overlapping calibration signals, no recordings."""
+import csv
 from pathlib import Path
 import subprocess
 import tempfile
@@ -51,6 +52,17 @@ def main():
         assert data[:14] == bytes.fromhex("4D546864 00000006 0001 0005 01E0")
         for name in (b"Gesang", b"Bass", b"Begleitung", b"Schlagzeug"):
             assert name in data, name
+        # Compare full events, including timing and velocity, through both
+        # paths for resolving stems. Only channel 3 is eligible for cleanup.
+        versions = []
+        for mode, source in [("--multi-raw", stems), ("--multi", path)]:
+            target = Path(tmp) / (mode + ".csv")
+            subprocess.run([CLI, mode, source, target], check=True)
+            with target.open(encoding="utf-8-sig", newline="") as stream:
+                rows = list(csv.DictReader(stream, delimiter=";"))
+            assert {"2", "3", "10"} <= {row["Kanal"] for row in rows}
+            versions.append([row for row in rows if row["Kanal"] != "3"])
+        assert versions[0] == versions[1], "Changes outside the accompaniment"
 
 
 if __name__ == "__main__":

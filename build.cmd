@@ -9,7 +9,7 @@ if not exist "%CSC%" (
 )
 if not exist bin mkdir bin
 set "FLAGS=/nologo /codepage:65001 /optimize+ /warnaserror+"
-set "CORE=src\Wave.cs src\Pitch.cs src\PolyPitch.cs src\Midi.cs src\Analysis.cs src\Separation.cs src\Arrangement.cs src\Drums.cs"
+set "CORE=src\Wave.cs src\Pitch.cs src\PolyPitch.cs src\Midi.cs src\Analysis.cs src\Separation.cs src\Arrangement.cs src\Accompaniment.cs src\Drums.cs"
 "%CSC%" %FLAGS% /target:exe /out:bin\WAV2SID65-CLI.exe %CORE% src\Cli.cs || goto fail
 "%CSC%" %FLAGS% /target:winexe /out:bin\WAV2SID65.exe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll %CORE% src\Window.cs || goto fail
 if /I "%~1"=="test" (

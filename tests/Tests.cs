@@ -555,6 +555,27 @@ static class Tests
             catch (IOException) { checks++; }
             try { a.Save(original); throw new Exception("Invalid extension accepted"); }
             catch (ArgumentException) { checks++; }
+
+            // Same short A4 in two recordings. It either rises out of an
+            // existing A3 partial or is played independently from silence.
+            foreach (bool independent in new[] {true, false})
+            {
+                Stem(dir, "other", t => 0.6*(Tone(t,220)+Tone(t,440)*
+                    (t >= 0.24 && t < 0.42 ? 0.14 : independent ? 0 : 0.07)));
+                var raw = new Arrangement(dir, false);
+                var clean = new Arrangement(dir);
+                Check(raw.Notes.FindAll(n => n.Channel == 3).Count == 2 &&
+                      raw.Harmonics+raw.Fragments+raw.Sustains == 0, "Original arrangement");
+                Check(clean.Harmonics == (independent ? 0 : 1) &&
+                      clean.Notes.Exists(n => n.Channel == 3 && n.Midi == 69) == independent &&
+                      clean.Notes.Exists(n => n.Channel == 3 && n.Midi == 57), "Cleaned arrangement");
+                Check(clean.Notes.Count == raw.Notes.Count-clean.Harmonics, "Event accounting");
+                foreach (Note n in raw.Notes)
+                    if (n.Channel != 3)
+                        Check(clean.Notes.Exists(m => m.Channel == n.Channel && m.Midi == n.Midi &&
+                              m.Start == n.Start && m.End == n.End && m.Velocity == n.Velocity &&
+                              m.Hz == n.Hz), "Unchanged stem " + n.Track);
+            }
         }
         finally
         {
@@ -575,6 +596,79 @@ static class Tests
             int joined = Arrangement.JoinSustains(Wave.Load(path), notes);
             Check(pause ? joined == 0 && notes.Count == 2 :
                   joined == 1 && notes.Count == 1 && notes[0].End == 0.58, "Gap and sustain");
+        }
+    }
+
+    // Feed the post-processor known detector candidates. This isolates short
+    // spectral fragments from changes in the first-pass FFT peak picker.
+    static Note Candidate(int key, double start, double end, double level)
+    {
+        return new Note { Channel=3, Midi=key, Start=start, End=end, LevelDb=level,
+                          Hz=440*Math.Pow(2, (key-69)/12.0), Velocity=72 };
+    }
+
+    static void Cleanup()
+    {
+        int harmonics, fragments;
+        foreach (int rate in new[] {8000, 44100, 48000, 96000})
+            foreach (double gain in new[] {1.0, 0.125})
+            {
+                foreach (string kind in new[] {"overtone", "attack", "repeat", "stereo", "held", "start", "balanced"})
+                {
+                    bool stereo = kind == "stereo";
+                    Func<double,double> high = t => gain*0.1*Key(t, 69) * (
+                        kind == "attack" && t<0.24 || kind == "repeat" && t>=0.20 && t<0.24 ? 0 : 1);
+                    Make(t => gain*0.6*Key(t,57) + (stereo ? 0 : high(t)),
+                        rate:rate, stereo:stereo ? 1 : 0, right:high);
+                    var upper = Candidate(69, kind == "start" ? 0 : 0.24,
+                        kind == "held" ? 0.58 : kind == "start" ? 0.12 : 0.36, kind == "balanced" ? -12 : -24);
+                    var root = Candidate(57, 0, 0.6, -9);
+                    var notes = new System.Collections.Generic.List<Note> { root, upper };
+                    Accompaniment.Filter(Wave.Load(path,true),notes,out harmonics,out fragments);
+                    bool remove = kind == "overtone";
+                    Check(harmonics == (remove ? 1 : 0) && fragments == 0 &&
+                          notes.Contains(root) && notes.Contains(upper) != remove, "Octave " + kind + " at " + rate);
+                }
+
+                foreach (string kind in new[] {"semitone", "passing", "isolated", "weak", "strong"})
+                {
+                    int key = kind == "weak" || kind == "strong" ? 76 : 70;
+                    Make(t => gain*(0.42*Key(t,69) + 0.28*Key(t,62) + 0.22*Key(t,66) +
+                        (kind == "passing" && t<0.24 ? 0 : 0.07*Key(t,key))), rate:rate);
+                    var notes = new System.Collections.Generic.List<Note>();
+                    if (kind != "isolated")
+                    {
+                        notes.Add(Candidate(69,0,0.6,-12));
+                        notes.Add(Candidate(62,0,0.6,-16));
+                        notes.Add(Candidate(66,0,0.6,-18));
+                    }
+                    var note = Candidate(key,0.24,0.36,kind == "strong" ? -14 : -28);
+                    notes.Add(note);
+                    Accompaniment.Filter(Wave.Load(path),notes,out harmonics,out fragments);
+                    bool remove = kind == "semitone" || kind == "weak";
+                    Check(harmonics == 0 && fragments == (remove ? 1 : 0) &&
+                          notes.Contains(note) != remove, "Chord " + kind + " at " + rate);
+                }
+            }
+
+        foreach (string kind in new[] {"sustain", "rest", "attack", "stereo", "full", "detuned", "long"})
+        {
+            double restart = kind == "long" ? 0.32 : 0.30;
+            Make(t => Tone(t,440)*(kind == "rest" && t>=0.24 && t<restart ||
+                kind == "stereo" && t>=0.27 ? 0 : kind == "attack" && t<restart ? 0.25 : 1),
+                stereo:kind == "stereo" ? 1 : 0, right:t => t<0.27 ? 0 : Tone(t,440));
+            var before = Candidate(69,0,0.24,-18);
+            var after = Candidate(69,restart,0.60,-10);
+            after.Velocity = 95;
+            if (kind == "detuned") after.Hz = 448;
+            var notes = new System.Collections.Generic.List<Note> { before };
+            if (kind == "full")
+                for (int i=0; i<6; i++) notes.Add(Candidate(50+i,0.24,0.4,-12));
+            notes.Add(after);
+            int joined = Arrangement.JoinSustains(Wave.Load(path,true),notes,true);
+            Check(kind == "sustain" ? joined == 1 && notes.Count == 1 && before.Start == 0 &&
+                before.End == 0.6 && before.Velocity == 95 && before.LevelDb == -10 :
+                joined == 0 && before.End == 0.24 && notes.Contains(after), "Extra join " + kind);
         }
     }
 
@@ -650,6 +744,7 @@ static class Tests
         DrumDetection();
         MultiMidi();
         MultiAnalysis();
+        Cleanup();
     }
 
     static int Main()

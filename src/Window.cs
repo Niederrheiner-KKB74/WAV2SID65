@@ -11,8 +11,8 @@ namespace Wav2Sid65
 {
     sealed class Window : Form
     {
-        const string Title = "WAV2SID65  ·  Stage 1e";
-        const int DrumTrack = 3, AllTracks = 5;
+        const string Title = "WAV2SID65  ·  Stage 1f";
+        const int DrumTrack = 3, AllTracks = 5, RawTracks = 6;
         static readonly Color Ink = Color.FromArgb(21, 40, 64);
         static readonly Color Accent = Color.FromArgb(0, 111, 108);
         readonly Button open = ActionButton("WAV öffnen ...", Accent);
@@ -23,7 +23,7 @@ namespace Wav2Sid65
         readonly Button stop = ActionButton("Stopp", Ink);
         readonly Button folder = ActionButton("Spurordner", Ink);
         readonly ComboBox tracks = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList,
-            Width = 176, Margin = new Padding(12, 9, 12, 0) };
+            Width = 188, Margin = new Padding(12, 9, 12, 0) };
         string original, directory;
         CancellationTokenSource cancellation;
         bool updating, installing, originalPoly = true;
@@ -43,6 +43,7 @@ namespace Wav2Sid65
         // A standalone stem folder has no original recording to play.
         int FirstTrack { get { return original == null && directory != null ? 1 : 0; } }
         int SelectedTrack { get { return tracks.SelectedIndex + FirstTrack; } }
+        bool IsArrangement { get { return SelectedTrack == AllTracks || SelectedTrack == RawTracks; } }
         bool CanExport { get { return arrangement != null ? arrangement.Notes.Count > 0 :
             result != null && result.Notes.Count > 0; } }
 
@@ -187,7 +188,7 @@ namespace Wav2Sid65
 
         void UpdateMode()
         {
-            bool all = SelectedTrack == AllTracks;
+            bool all = IsArrangement;
             grid.Columns["Track"].Visible = grid.Columns["Channel"].Visible = grid.Columns["Velocity"].Visible = all;
             grid.Columns["Hz"].Visible = grid.Columns["Cents"].Visible = !all;
             grid.Columns["Periodicity"].Visible = !all && !poly.Checked;
@@ -213,7 +214,8 @@ namespace Wav2Sid65
             tracks.Items.Clear();
             if (FirstTrack == 0) tracks.Items.Add("Original");
             if (path != null) tracks.Items.AddRange(new object[] {
-                "Gesang", "Bass", "Schlagzeug", "Übrige Instrumente", "Alle Spuren" });
+                "Gesang", "Bass", "Schlagzeug", "Übrige Instrumente",
+                "Alle Spuren · bereinigt", "Alle Spuren · wie 1e" });
             tracks.SelectedIndex = selected - FirstTrack;
             updating = false;
         }
@@ -223,9 +225,9 @@ namespace Wav2Sid65
             separate.Enabled = !installing && (!Separation.Installed || original != null);
             separate.Text = Separation.Installed ? "KI-Spuren trennen" : "KI einrichten ...";
             tracks.Enabled = folder.Enabled = directory != null;
-            play.Text = SelectedTrack == AllTracks && source != null ? "Original anhören" : "Anhören";
+            play.Text = IsArrangement && source != null ? "Original anhören" : "Anhören";
             play.Enabled = stop.Enabled = source != null;
-            poly.Enabled = SelectedTrack != DrumTrack && SelectedTrack != AllTracks;
+            poly.Enabled = SelectedTrack != DrumTrack && !IsArrangement;
             save.Enabled = midi.Enabled = CanExport;
         }
 
@@ -264,7 +266,7 @@ namespace Wav2Sid65
         {
             if (tracks.SelectedIndex < 0 || !open.Enabled) return;
             int i = SelectedTrack;
-            string path = i == 0 || i == AllTracks ? original : Path.Combine(directory, Separation.Names[i-1] + ".wav");
+            string path = i == 0 || IsArrangement ? original : Path.Combine(directory, Separation.Names[i-1] + ".wav");
             updating = true;
             poly.Checked = i == 0 ? originalPoly : i == 4;
             updating = false;
@@ -346,7 +348,8 @@ namespace Wav2Sid65
             if (!open.Enabled) return;
             StopAudio();
             bool multi = poly.Checked;
-            bool all = SelectedTrack == AllTracks;
+            bool all = IsArrangement;
+            bool clean = SelectedTrack == AllTracks;
             open.Enabled = save.Enabled = midi.Enabled = poly.Enabled = false;
             tracks.Enabled = separate.Enabled = play.Enabled = stop.Enabled = folder.Enabled = false;
             grid.DataSource = null;
@@ -354,7 +357,7 @@ namespace Wav2Sid65
             arrangement = null;
             source = path;
             UpdateMode();
-            Text = Title + "  ·  " + (all ? new DirectoryInfo(directory).Name + "  ·  Alle Spuren" : Path.GetFileName(path));
+            Text = Title + "  ·  " + (all ? new DirectoryInfo(directory).Name + "  ·  " + tracks.SelectedItem : Path.GetFileName(path));
             summary.Text = all ? "Gesang, Bass, Begleitung und Schlagzeug werden gemeinsam analysiert ..."
                 : "Tonhöhen werden analysiert ...";
             UseWaitCursor = true;
@@ -366,9 +369,10 @@ namespace Wav2Sid65
                 }
                 else if (all)
                 {
-                    arrangement = await Task.Run(() => new Arrangement(directory));
+                    arrangement = await Task.Run(() => new Arrangement(directory, clean));
                     grid.DataSource = arrangement.Notes;
                     summary.Text = arrangement.Summary;
+                    if (clean) summary.Text += Environment.NewLine + arrangement.CleanupSummary;
                 }
                 else
                 {
@@ -390,10 +394,11 @@ namespace Wav2Sid65
         {
             string ext = asMidi ? ".mid" : ".csv";
             string basename = source != null ? Path.GetFileNameWithoutExtension(source) : new DirectoryInfo(directory).Name;
+            string suffix = arrangement == null ? ".noten" : SelectedTrack == RawTracks ? ".alle-spuren-1e" : ".alle-spuren";
             using (var dialog = new SaveFileDialog {
                 Filter = asMidi ? "MIDI-Datei (*.mid, *.midi)|*.mid;*.midi" : "CSV-Datei (*.csv)|*.csv",
                 Title = asMidi ? "Neue MIDI-Datei anlegen" : "Neue CSV-Datei anlegen", OverwritePrompt = false,
-                FileName = basename + (arrangement != null ? ".alle-spuren" : ".noten") + ext })
+                FileName = basename + suffix + ext })
             {
                 if (dialog.ShowDialog(this) != DialogResult.OK) return;
                 string path = dialog.FileName;

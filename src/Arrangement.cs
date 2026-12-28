@@ -17,6 +17,17 @@ namespace Wav2Sid65
         public readonly double Duration;
         public readonly string Summary;
         public readonly int Removed, Joined;
+        public readonly int Harmonics, Fragments, Sustains;
+
+        public string CleanupSummary
+        {
+            get
+            {
+                return string.Format(German,
+                    "Begleitung   |   Obertöne entfernt {0}   |   Fragmente entfernt {1}   |   Noten verbunden {2}",
+                    Harmonics, Fragments, Sustains);
+            }
+        }
 
         public static string Resolve(string source)
         {
@@ -35,7 +46,7 @@ namespace Wav2Sid65
             return folder;
         }
 
-        public Arrangement(string directory)
+        public Arrangement(string directory, bool clean = true)
         {
             string[] paths = Array.ConvertAll(Separation.Names, n => Path.Combine(directory, n + ".wav"));
             foreach (string path in paths)
@@ -70,6 +81,7 @@ namespace Wav2Sid65
             }
 
             var profiles = new Profile[paths.Length][];
+            Wave accompaniment = null;
             for (int i = 0; i < paths.Length && candidates.Count > 0; i++)
             {
                 Wave wave = Wave.Load(paths[i], true);
@@ -78,9 +90,11 @@ namespace Wav2Sid65
                 profiles[i] = new Profile[candidates.Count];
                 for (int j = 0; j < candidates.Count; j++)
                     profiles[i][j] = new Profile(wave, candidates[j]);
+                if (clean && i == 3) accompaniment = wave;
             }
             int[] counts = new int[4];
             counts[2] = Notes.Count;
+            var other = new List<Note>();
             for (int j = 0; j < candidates.Count; j++)
             {
                 Note note = candidates[j];
@@ -90,8 +104,18 @@ namespace Wav2Sid65
                     if (i != own) leak = profiles[own][j].IsLeakOf(profiles[i][j], i == 2);
                 if (leak) { Removed++; continue; }
                 counts[own]++;
-                Notes.Add(note);
+                if (own == 3) other.Add(note);
+                else Notes.Add(note);
             }
+            // Work only on surviving accompaniment candidates. Leakage must
+            // never suppress an independent note or fill a gap on another stem.
+            if (clean && other.Count > 0)
+            {
+                Accompaniment.Filter(accompaniment, other, out Harmonics, out Fragments);
+                Sustains = JoinSustains(accompaniment, other, true);
+                counts[3] = other.Count;
+            }
+            Notes.AddRange(other);
             Notes.Sort(delegate(Note a, Note b) {
                 if (a.Start != b.Start) return a.Start.CompareTo(b.Start);
                 if (a.Channel != b.Channel) return a.Channel.CompareTo(b.Channel);
@@ -125,11 +149,13 @@ namespace Wav2Sid65
 
         // Complex projection onto the candidate frequency, separately for mid
         // and side. Preserve phase and stereo placement when comparing stems.
-        struct Band
+        internal struct Band
         {
             double mr, mi, sr, si;
             public double Dot(Band b) { return mr*b.mr + mi*b.mi + sr*b.sr + si*b.si; }
             public double Power { get { return Dot(this); } }
+            public double Balance { get { return 2*(mr*sr+mi*si); } }
+            public double SidePower { get { return sr*sr+si*si; } }
 
             public static Band Measure(Wave wave, double hz, double center, double width)
             {
@@ -184,7 +210,7 @@ namespace Wav2Sid65
 
         // Only bridge brief polyphonic dropouts where the same partial is
         // actually sustained in the waveform and a voice is available.
-        internal static int JoinSustains(Wave wave, List<Note> notes)
+        internal static int JoinSustains(Wave wave, List<Note> notes, bool extend = false)
         {
             const double hop = 0.02;
             var occupied = new int[(int)Math.Ceiling(wave.Seconds/hop)];
@@ -196,20 +222,19 @@ namespace Wav2Sid65
             foreach (Note n in notes)
             {
                 Note prev = last[n.Midi];
-                if (prev != null && n.Start-prev.End <= 0.040001 && Math.Abs(prev.Cents-n.Cents) < 20)
+                if (prev != null && n.Start-prev.End <= (extend ? 0.060001 : 0.040001)
+                    && Math.Abs(prev.Cents-n.Cents) < 20)
                 {
                     int a = (int)Math.Round(prev.End/hop), b = (int)Math.Round(n.Start/hop);
                     bool room = true;
                     for (int j = a; j < b; j++) if (occupied[j] >= 6) room = false;
-                    double gap = Band.Measure(wave, n.Hz, (n.Start+prev.End)/2, 0.04).Power;
-                    double left = Band.Measure(wave, n.Hz, prev.End-0.03, 0.04).Power;
-                    double right = Band.Measure(wave, n.Hz, n.Start+0.03, 0.04).Power;
-                    if (room && gap > 0.25*Math.Max(left,right))
+                    if (room && (extend ? Accompaniment.Continuous(wave, prev, n) : Sustained(wave, prev, n)))
                     {
                         for (int j = a; j < b; j++) occupied[j]++;
                         prev.Hz = (prev.Hz*prev.Duration+n.Hz*n.Duration)/(prev.Duration+n.Duration);
                         prev.End = n.End;
                         prev.LevelDb = Math.Max(prev.LevelDb, n.LevelDb);
+                        prev.Velocity = Math.Max(prev.Velocity, n.Velocity);
                         joined++;
                         continue;
                     }
@@ -220,6 +245,14 @@ namespace Wav2Sid65
             notes.Clear();
             notes.AddRange(kept);
             return joined;
+        }
+
+        static bool Sustained(Wave wave, Note prev, Note n)
+        {
+            double gap = Band.Measure(wave, n.Hz, (n.Start+prev.End)/2, 0.04).Power;
+            double left = Band.Measure(wave, n.Hz, prev.End-0.03, 0.04).Power;
+            double right = Band.Measure(wave, n.Hz, n.Start+0.03, 0.04).Power;
+            return gap > 0.25*Math.Max(left,right);
         }
 
         public void WriteCsv(TextWriter writer)
